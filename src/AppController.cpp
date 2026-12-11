@@ -213,7 +213,7 @@ void AppController::startHintScan() {
             const int length = NavigationMath::hintCodeLength(m_hints.size());
             for (int i = 0; i < m_hints.size(); ++i)
                 m_hints[i].label = NavigationMath::hintLabel(i, length);
-            m_prefix.clear();
+            m_hintInput.clear();
             m_mode = Mode::Hints;
             render(hintPerformance().isDebugEnabled());
         },
@@ -268,7 +268,7 @@ void AppController::closeMode() {
     m_gridHistory.clear();
     m_gridMessage.clear();
     m_gridScreenSelect = false;
-    m_prefix.clear();
+    m_hintInput.clear();
     m_error.clear();
 }
 
@@ -331,14 +331,15 @@ void AppController::render(bool measureHintPresentation) {
         QVariantList hints, grid;
         if (m_mode == Mode::Hints) {
             for (const auto &hint : m_hints) {
-                if (!hint.label.startsWith(m_prefix) ||
-                    !NavigationMath::containsGlobalPoint(view->screen()->geometry(), hint.globalPoint)) continue;
+                if (!NavigationMath::containsGlobalPoint(view->screen()->geometry(), hint.globalPoint)) continue;
+                const auto remaining = NavigationMath::remainingHintLabel(hint.label, m_hintInput);
+                if (!remaining) continue;
                 QVariantMap item;
                 const QPointF local = NavigationMath::screenLocalPoint(
                     hint.globalPoint, view->screen()->geometry());
                 item.insert(QStringLiteral("x"), local.x());
                 item.insert(QStringLiteral("y"), local.y());
-                item.insert(QStringLiteral("label"), hint.label.mid(m_prefix.size()));
+                item.insert(QStringLiteral("label"), remaining->toString());
                 hints << item;
             }
         } else if (m_mode == Mode::Grid) {
@@ -374,7 +375,7 @@ void AppController::handleKey(int key, const QString &text) {
     if (key == Qt::Key_Escape) { closeMode(); return; }
     if (m_mode == Mode::Error) return;
     if (key == Qt::Key_Backspace) {
-        if (m_mode == Mode::Hints && !m_prefix.isEmpty()) m_prefix.chop(1);
+        if (m_mode == Mode::Hints && !m_hintInput.isEmpty()) m_hintInput.chop(1);
         else if (m_mode == Mode::Grid && !m_gridHistory.isEmpty()) {
             m_gridBounds = m_gridHistory.takeLast();
             m_gridMessage.clear();
@@ -386,17 +387,22 @@ void AppController::handleKey(int key, const QString &text) {
         return;
     }
     if (m_mode == Mode::Hints) {
-        if (text.size() != 1 || !text[0].isLetter()) return;
-        const QString candidate = m_prefix + text.toUpper();
-        int exact = -1, matches = 0;
+        if (text.size() != 1) return;
+        const QChar letter = text[0].toUpper();
+        if (letter < QLatin1Char('A') || letter > QLatin1Char('Z')) return;
+        const QString candidate = m_hintInput + letter;
         for (int i = 0; i < m_hints.size(); ++i) {
-            if (m_hints[i].label.startsWith(candidate)) ++matches;
-            if (m_hints[i].label == candidate) exact = i;
+            const auto remaining = NavigationMath::remainingHintLabel(m_hints[i].label, candidate);
+            if (!remaining) continue;
+            if (remaining->isEmpty()) {
+                selectHint(i, NavigationMath::isReverseHintInput(candidate)
+                    ? PortalClicker::Button::Right : PortalClicker::Button::Left);
+            } else {
+                m_hintInput = candidate;
+                render();
+            }
+            return;
         }
-        if (!matches) return;
-        m_prefix = candidate;
-        if (exact >= 0) selectHint(exact);
-        else render();
     } else if (m_mode == Mode::Grid) {
         if (m_gridScreenSelect) {
             if (text.size() != 1 || text[0] < QLatin1Char('1') || text[0] > QLatin1Char('9')) return;
@@ -421,15 +427,15 @@ void AppController::handleKey(int key, const QString &text) {
     }
 }
 
-void AppController::selectHint(int index) {
+void AppController::selectHint(int index, PortalClicker::Button button) {
     const HintTarget target = m_hints[index];
     closeMode();
-    QTimer::singleShot(90, &m_portal, [this, target] {
+    QTimer::singleShot(90, &m_portal, [this, target, button] {
         if (!hintStillValid(target)) {
             showError(QStringLiteral("Target window moved, closed, or became covered; select it again"));
             return;
         }
-        m_portal.clickGlobal(target.globalPoint, [this] { return m_kwin.cursorPosition(); });
+        m_portal.clickGlobal(target.globalPoint, [this] { return m_kwin.cursorPosition(); }, button);
     });
 }
 

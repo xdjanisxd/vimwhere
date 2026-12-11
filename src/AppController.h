@@ -41,7 +41,7 @@ private:
     void handleKey(int key, const QString &text);
     void render(bool measureHintPresentation = false);
     void ensureOverlays();
-    void selectHint(int index);
+    void selectHint(int index, PortalClicker::Button button);
     void selectGrid();
     QVector<QRect> screenLayout() const;
     bool hintStillValid(const HintTarget &target) const;
@@ -57,7 +57,7 @@ private:
     QString m_gridMessage;
     bool m_gridScreenSelect = false;
     QVector<QRect> m_screenLayout;
-    QString m_prefix;
+    QString m_hintInput;
     QString m_error;
     Mode m_mode = Mode::Idle;
     std::optional<QJsonObject> m_hintLayout;

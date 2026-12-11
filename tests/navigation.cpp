@@ -3,6 +3,7 @@
 #include <QCoreApplication>
 #include <QDebug>
 #include <QSet>
+#include <algorithm>
 
 static bool check(bool value, const char *name) {
     if (!value) qCritical() << "FAIL:" << name;
@@ -12,13 +13,38 @@ static bool check(bool value, const char *name) {
 int main(int argc, char **argv) {
     QCoreApplication app(argc, argv);
     bool ok = true;
-    ok &= check(NavigationMath::hintCodeLength(26) == 1, "26 hints use one key");
-    ok &= check(NavigationMath::hintCodeLength(27) == 2, "27 hints use two keys");
-    QSet<QString> codes;
-    for (int i = 0; i < 900; ++i) codes.insert(NavigationMath::hintLabel(i, 3));
-    ok &= check(codes.size() == 900, "hint codes are unique");
-    ok &= check(NavigationMath::hintLabel(0, 2) == QStringLiteral("AA"), "first label");
-    ok &= check(NavigationMath::hintLabel(26, 2) == QStringLiteral("BA"), "base 26 rollover");
+    ok &= check(NavigationMath::hintCodeLength(1) == 2, "even one hint has two distinct ends");
+    ok &= check(NavigationMath::hintCodeLength(169) == 2, "169 hints use two keys");
+    ok &= check(NavigationMath::hintCodeLength(170) == 3, "170 hints use three keys");
+    ok &= check(NavigationMath::hintCodeLength(4394) == 3, "4394 hints use three keys");
+    ok &= check(NavigationMath::hintCodeLength(4395) == 4, "4395 hints use four keys");
+    for (const int count : {1, 169, 900, 4395}) {
+        QSet<QString> codes;
+        for (int i = 0; i < count; ++i) {
+            const QString label = NavigationMath::hintLabel(i, NavigationMath::hintCodeLength(count));
+            QString reverse = label;
+            std::reverse(reverse.begin(), reverse.end());
+            codes.insert(label);
+            codes.insert(reverse);
+            ok &= check(!NavigationMath::isReverseHintInput(label) &&
+                            NavigationMath::isReverseHintInput(reverse),
+                        "the first key distinguishes forward and reverse labels");
+        }
+        ok &= check(codes.size() == 2 * count, "forward and reverse hint codes are unique");
+    }
+    const QString label = QStringLiteral("BCP");
+    const auto remaining = [&label](QStringView input) {
+        return NavigationMath::remainingHintLabel(label, input);
+    };
+    ok &= check(remaining(u"") == QStringView(u"BCP"), "empty input shows the full label");
+    ok &= check(remaining(u"B") == QStringView(u"CP") && remaining(u"BC") == QStringView(u"P"),
+                "forward input removes characters from the left");
+    ok &= check(remaining(u"P") == QStringView(u"BC") && remaining(u"PC") == QStringView(u"B"),
+                "reverse input removes characters from the right");
+    ok &= check(remaining(u"BCP") == QStringView(u"") && remaining(u"PCB") == QStringView(u""),
+                "both full sequences select the same hint");
+    ok &= check(!remaining(u"C") && !remaining(u"PB") && !remaining(u"PCC") && !remaining(u"BCPP"),
+                "mismatched or excessive input does not select the hint");
     const QRectF desktop(0, 0, 900, 900);
     ok &= check(NavigationMath::gridCell(desktop, 1) == QRectF(0, 0, 300, 300), "top left grid cell");
     ok &= check(NavigationMath::gridCell(desktop, 9) == QRectF(600, 600, 300, 300), "bottom right grid cell");

@@ -25,6 +25,11 @@ constexpr auto screenInterface = "org.freedesktop.portal.ScreenCast";
 constexpr auto requestInterface = "org.freedesktop.portal.Request";
 constexpr auto sessionInterface = "org.freedesktop.portal.Session";
 constexpr int leftButton = 0x110; // Linux BTN_LEFT
+constexpr int rightButton = 0x111; // Linux BTN_RIGHT
+
+int portalButtonCode(PortalClicker::Button button) {
+    return button == PortalClicker::Button::Right ? rightButton : leftButton;
+}
 
 QString token() {
     return QStringLiteral("vimwhere_%1").arg(QUuid::createUuid().toString(QUuid::Id128));
@@ -121,7 +126,8 @@ bool PortalClicker::isReady() const { return ready_; }
 QString PortalClicker::errorString() const { return error_; }
 
 void PortalClicker::clickGlobal(const QPointF &point,
-                                std::function<std::optional<QPointF>()> currentPointer) {
+                                std::function<std::optional<QPointF>()> currentPointer,
+                                Button button) {
     if (!std::isfinite(point.x()) || !std::isfinite(point.y())) {
         emit clickFinished(false, QStringLiteral("Invalid click coordinates"));
         return;
@@ -135,7 +141,7 @@ void PortalClicker::clickGlobal(const QPointF &point,
         emit clickFinished(false, QStringLiteral("A portal click is already in progress"));
         return;
     }
-    dispatchClick(point, currentPointer);
+    dispatchClick(point, currentPointer, button);
 }
 
 void PortalClicker::prepare() {
@@ -254,7 +260,8 @@ void PortalClicker::onRequestResponse(uint response, const QVariantMap &results)
 }
 
 void PortalClicker::dispatchClick(const QPointF &point,
-                                  const std::function<std::optional<QPointF>()> &currentPointer) {
+                                  const std::function<std::optional<QPointF>()> &currentPointer,
+                                  Button button) {
     const Stream *chosen = nullptr;
     for (const Stream &stream : streams_) {
         if (stream.positioned && point.x() >= stream.position.x() && point.y() >= stream.position.y() &&
@@ -280,7 +287,7 @@ void PortalClicker::dispatchClick(const QPointF &point,
         auto *watcher = new QDBusPendingCallWatcher(QDBusConnection::sessionBus().asyncCall(message), this);
         const QString session = sessionPath_;
         connect(watcher, &QDBusPendingCallWatcher::finished, this,
-                [this, watcher, session, point, currentPointer] {
+                [this, watcher, session, point, currentPointer, button] {
             const QDBusPendingReply<> reply = *watcher;
             watcher->deleteLater();
             if (step_ != Step::Ready || sessionPath_ != session) return;
@@ -292,7 +299,7 @@ void PortalClicker::dispatchClick(const QPointF &point,
             }
             // The portal does not promise one-to-one relative motion. Observe
             // KWin's resulting cursor position before sending a click.
-            verifyRelativeMotion(point, currentPointer, session, 20);
+            verifyRelativeMotion(point, currentPointer, session, 20, button);
         });
         return;
     }
@@ -322,7 +329,7 @@ void PortalClicker::dispatchClick(const QPointF &point,
                           chosen->node, position.x(), position.y()});
     auto *watcher = new QDBusPendingCallWatcher(QDBusConnection::sessionBus().asyncCall(message), this);
     const QString session = sessionPath_;
-    connect(watcher, &QDBusPendingCallWatcher::finished, this, [this, watcher, session] {
+    connect(watcher, &QDBusPendingCallWatcher::finished, this, [this, watcher, session, button] {
         const QDBusPendingReply<> reply = *watcher;
         watcher->deleteLater();
         if (step_ != Step::Ready || sessionPath_ != session)
@@ -333,21 +340,21 @@ void PortalClicker::dispatchClick(const QPointF &point,
             emit clickFinished(false, error_);
             return;
         }
-        sendButton(1);
+        sendButton(1, button);
     });
 }
 
 void PortalClicker::verifyRelativeMotion(
     const QPointF &point, const std::function<std::optional<QPointF>()> &currentPointer,
-    const QString &session, int attemptsLeft) {
-    QTimer::singleShot(20, this, [this, point, currentPointer, session, attemptsLeft] {
+    const QString &session, int attemptsLeft, Button button) {
+    QTimer::singleShot(20, this, [this, point, currentPointer, session, attemptsLeft, button] {
         if (step_ != Step::Ready || sessionPath_ != session) return;
         const auto actual = currentPointer();
         if (actual && std::isfinite(actual->x()) && std::isfinite(actual->y()) &&
             std::hypot(actual->x() - point.x(), actual->y() - point.y()) <= 3.0) {
-            sendButton(1);
+            sendButton(1, button);
         } else if (attemptsLeft > 1) {
-            verifyRelativeMotion(point, currentPointer, session, attemptsLeft - 1);
+            verifyRelativeMotion(point, currentPointer, session, attemptsLeft - 1, button);
         } else {
             qWarning() << "Portal relative motion ended at"
                        << (actual ? QVariant(*actual) : QVariant()) << "instead of" << point;
@@ -358,21 +365,21 @@ void PortalClicker::verifyRelativeMotion(
     });
 }
 
-void PortalClicker::sendButton(uint state) {
+void PortalClicker::sendButton(uint state, Button button) {
     auto message = QDBusMessage::createMethodCall(QString::fromLatin1(service),
         QString::fromLatin1(desktopPath), QString::fromLatin1(remoteInterface),
         QStringLiteral("NotifyPointerButton"));
     message.setArguments({QVariant::fromValue(QDBusObjectPath(sessionPath_)), QVariantMap{},
-                          leftButton, state});
+                          portalButtonCode(button), state});
     auto *watcher = new QDBusPendingCallWatcher(QDBusConnection::sessionBus().asyncCall(message), this);
     const QString session = sessionPath_;
-    connect(watcher, &QDBusPendingCallWatcher::finished, this, [this, watcher, state, session] {
+    connect(watcher, &QDBusPendingCallWatcher::finished, this, [this, watcher, state, session, button] {
         const QDBusPendingReply<> reply = *watcher;
         watcher->deleteLater();
         if (step_ != Step::Ready || sessionPath_ != session)
             return;
         if (state == 1 && !reply.isError()) {
-            sendButton(0);
+            sendButton(0, button);
             return;
         }
         clickInFlight_ = false;
@@ -390,7 +397,7 @@ void PortalClicker::sendButton(uint state) {
                 QString::fromLatin1(desktopPath), QString::fromLatin1(remoteInterface),
                 QStringLiteral("NotifyPointerButton"));
             release.setArguments({QVariant::fromValue(QDBusObjectPath(sessionPath_)),
-                                  QVariantMap{}, leftButton, uint(0)});
+                                  QVariantMap{}, portalButtonCode(button), uint(0)});
             QDBusConnection::sessionBus().asyncCall(release);
         }
     });

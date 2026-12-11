@@ -47,7 +47,9 @@ public:
     int selectSourcesCalls = 0;
     int startCalls = 0;
     int motionCalls = 0;
+    int absoluteMotionCalls = 0;
     int buttonCalls = 0;
+    QVector<QPair<int, uint>> buttonEvents;
     QPointF pointer{20, 20};
     bool unpositioned = false;
 
@@ -108,8 +110,15 @@ public slots:
         ++portal_->motionCalls;
         portal_->pointer += QPointF(dx, dy);
     }
-    void NotifyPointerButton(const QDBusObjectPath &, const QVariantMap &, int, uint) {
+    void NotifyPointerMotionAbsolute(const QDBusObjectPath &, const QVariantMap &, uint,
+                                     double x, double y) {
+        ++portal_->absoluteMotionCalls;
+        const QRect geometry = QGuiApplication::primaryScreen()->geometry();
+        portal_->pointer = QPointF(geometry.x() + x, geometry.y() + y);
+    }
+    void NotifyPointerButton(const QDBusObjectPath &, const QVariantMap &, int button, uint state) {
         ++portal_->buttonCalls;
+        portal_->buttonEvents.push_back({button, state});
     }
 private:
     FakePortal *portal_;
@@ -164,6 +173,7 @@ int main(int argc, char **argv) {
     }
     PortalClicker clicker;
     int readyCount = 0;
+    int completedClicks = 0;
     bool lostPortal = false;
     QString error;
     QObject::connect(&clicker, &PortalClicker::readyChanged, &app, [&](bool value) {
@@ -176,15 +186,22 @@ int main(int argc, char **argv) {
                         app.quit();
                     }
                 });
-            } else if (portal.unpositioned)
+            } else
                 clicker.clickGlobal(QPointF(120, 80), [&] { return std::optional<QPointF>(portal.pointer); });
-            else app.quit();
         }
     });
     QObject::connect(&clicker, &PortalClicker::clickFinished, &app,
                      [&](bool success, const QString &message) {
-        if (!success) error = message;
-        app.quit();
+        if (!success) {
+            error = message;
+            app.quit();
+            return;
+        }
+        if (completedClicks++ == 0)
+            clicker.clickGlobal(QPointF(120, 80), [&] { return std::optional<QPointF>(portal.pointer); },
+                                PortalClicker::Button::Right);
+        else
+            app.quit();
     });
     QObject::connect(&clicker, &PortalClicker::sessionFailed, &app, [&](const QString &value) {
         if (restartPortal && readyCount == 1 && !lostPortal && !clicker.isReady()) {
@@ -203,8 +220,12 @@ int main(int argc, char **argv) {
     if (!error.isEmpty() || readyCount != expectedSessions || !clicker.isReady() ||
         lostPortal != restartPortal || portal.selectDevicesCalls != expectedSessions ||
         portal.selectSourcesCalls != expectedSessions || portal.startCalls != expectedSessions ||
-        (portal.unpositioned && (portal.motionCalls != 1 || portal.buttonCalls != 2 ||
-                                 portal.pointer != QPointF(120, 80)))) {
+        completedClicks != 2 || portal.buttonCalls != 4 ||
+        portal.buttonEvents != QVector<QPair<int, uint>>{{0x110, 1}, {0x110, 0},
+                                                        {0x111, 1}, {0x111, 0}} ||
+        (portal.unpositioned && (portal.motionCalls != 2 || portal.absoluteMotionCalls != 0 ||
+                                 portal.pointer != QPointF(120, 80))) ||
+        (!portal.unpositioned && (portal.motionCalls != 0 || portal.absoluteMotionCalls != 2))) {
         qCritical() << "Portal session regression failed:" << error
                     << "ready sessions:" << readyCount << "lost portal:" << lostPortal
                     << "setup calls:" << portal.selectDevicesCalls << portal.selectSourcesCalls << portal.startCalls;

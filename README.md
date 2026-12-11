@@ -47,6 +47,8 @@ To restart the Plasma Wayland autostart after each successful development build,
 
 Run Vimwhere in a native KDE Wayland session. Choose **İpuçlarını göster** in the tray menu or press `Ctrl+Alt+F` for hints. Choose **Grid’i aç** or press `Ctrl+Alt+G` for the grid. On first use, either action starts the portal permission flow. Grant access, then invoke the action again. On the first invocation, hint mode gives accessibility trees about 400 ms to populate. Invoking hints again within ten seconds on the same window layout starts a fresh scan immediately. If a previously covered window returns fewer targets, Vimwhere repeats the preparation and scans again. If access is denied, the app shows an error overlay. Both shortcuts can be configured through the QSettings keys `shortcuts/hints` and `shortcuts/grid` (defaults: `Ctrl+Alt+F` and `Ctrl+Alt+G`).
 
+Type a hint from left to right for a left click or from right to left for a right click. For a hint labeled `AN`, type `A` then `N` to left-click, or `N` then `A` to right-click. Typed letters disappear from the corresponding end of the label.
+
 Run `~/.local/bin/vimwhere --diagnose` or `./build/vimwhere --diagnose` to print the Qt platform, screen geometry and scale, session D-Bus state, KWin and portal service availability, AT-SPI initialization and desktop count, plus a reminder about portal consent. Its success exit code checks for a Wayland Qt platform, connected session D-Bus, and successful AT-SPI initialization; an already-initialized AT-SPI client is also considered available. It does not verify that KWin scripting or portal pointer control is usable.
 
 The current implementation has limits: hint scanning only includes actionable AT-SPI roles, matches accessibility windows to KWin windows by process and title, and skips targets it considers covered or outside a screen. Grid mode supports up to nine displays: it first asks for a display number (1–9), then narrows with numbered 3×3 cells on that display. It has no click path for display gaps; Enter is ignored until a display has been chosen. Portal pointer control requires consent and positioned monitor streams. Panel coverage, accessibility coordinate alignment, mixed-scale monitor behavior, portal session reuse, focus restoration, and recovery after KWin restarts still need manual verification.
@@ -54,7 +56,7 @@ The current implementation has limits: hint scanning only includes actionable AT
 ## Validation status
 
 - qmake build and link: passed; binary is `build/vimwhere`.
-- Navigation geometry checks: passed (900 cases, 26-to-27 hint label transition, 3×3 subdivision, and display-gap/intersection behavior).
+- Navigation checks cover forward and reverse hint labels, 3×3 subdivision, and display-gap behavior.
 - QML offscreen smoke run: passed.
 - `qmllint qml/Overlay.qml` and `node --check kwin/main.js`: passed.
 - `QT_QPA_PLATFORM=offscreen ./build/vimwhere --help`: passed.

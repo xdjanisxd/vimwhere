@@ -5,6 +5,9 @@
 #include <QRect>
 #include <QVector>
 #include <QString>
+#include <QStringView>
+#include <algorithm>
+#include <optional>
 
 namespace NavigationMath {
 // QScreen::geometry() and the KWin/AT-SPI coordinates used by Vimwhere are
@@ -18,19 +21,46 @@ inline bool containsGlobalPoint(const QRect &screen, const QPointF &globalPoint)
     return QRectF(screen).contains(globalPoint);
 }
 
+// Use disjoint alphabets at the two ends so the first key determines
+// the direction and every label can be entered in either direction.
+constexpr int hintAlphabetSize = 26;
+constexpr int hintEndAlphabetSize = hintAlphabetSize / 2;
+
 inline int hintCodeLength(int count) {
-    int length = 1, capacity = 26;
-    while (capacity < count) { ++length; capacity *= 26; }
+    int length = 2;
+    qint64 capacity = hintEndAlphabetSize * hintEndAlphabetSize;
+    while (capacity < count) {
+        ++length;
+        capacity *= hintAlphabetSize;
+    }
     return length;
 }
 
 inline QString hintLabel(int index, int length) {
     QString result(length, QLatin1Char('A'));
-    for (int i = length - 1; i >= 0; --i) {
-        result[i] = QChar('A' + index % 26);
-        index /= 26;
+    result[length - 1] = QChar('A' + hintEndAlphabetSize + index % hintEndAlphabetSize);
+    index /= hintEndAlphabetSize;
+    for (int i = length - 2; i > 0; --i) {
+        result[i] = QChar('A' + index % hintAlphabetSize);
+        index /= hintAlphabetSize;
     }
+    result[0] = QChar('A' + index);
     return result;
+}
+
+inline bool isReverseHintInput(QStringView input) {
+    return !input.isEmpty() && input.front() >= QChar('A' + hintEndAlphabetSize);
+}
+
+inline std::optional<QStringView> remainingHintLabel(QStringView label, QStringView input) {
+    if (input.size() > label.size()) return std::nullopt;
+    if (isReverseHintInput(input)) {
+        if (std::equal(input.begin(), input.end(), label.rbegin()))
+            return label.first(label.size() - input.size());
+    } else if (label.startsWith(input)) {
+        return label.sliced(input.size());
+    }
+    return std::nullopt;
 }
 
 inline QRectF gridCell(const QRectF &bounds, int key) {

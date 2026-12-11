@@ -11,12 +11,15 @@
 class PortalClicker : public QObject {
     Q_OBJECT
 public:
+    enum class Button { Left, Right };
+
     explicit PortalClicker(QObject *parent = nullptr);
     ~PortalClicker() override;
 
     void prepare();
     void clickGlobal(const QPointF &globalLogicalPoint,
-                     std::function<std::optional<QPointF>()> currentPointer = {});
+                     std::function<std::optional<QPointF>()> currentPointer = {},
+                     Button button = Button::Left);
     bool isReady() const;
     QString errorString() const;
 
@@ -44,11 +47,12 @@ private:
                  const QVariantList &arguments, Step step);
     void fail(const QString &message);
     void dispatchClick(const QPointF &point,
-                       const std::function<std::optional<QPointF>()> &currentPointer);
+                       const std::function<std::optional<QPointF>()> &currentPointer,
+                       Button button);
     void verifyRelativeMotion(const QPointF &point,
                               const std::function<std::optional<QPointF>()> &currentPointer,
-                              const QString &session, int attemptsLeft);
-    void sendButton(uint state);
+                              const QString &session, int attemptsLeft, Button button);
+    void sendButton(uint state, Button button);
     void setReady(bool ready);
     void closeSession();
 
