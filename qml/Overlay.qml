@@ -34,8 +34,8 @@ Item {
             x: Math.max(0, Math.min(modelData.x - width / 2, root.width - width))
             y: Math.max(0, Math.min(modelData.y - height / 2, root.height - height))
             text: modelData.label
-            color: "#ffe57d"
-            font.pixelSize: 16
+            color: "#ffd000"
+            font.pixelSize: 18
         }
     }
 

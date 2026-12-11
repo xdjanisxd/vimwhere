@@ -48,3 +48,7 @@ Grant portal consent first. Use the same visible windows, monitor layout, and fo
 | Date | Plasma / KWin | Qt | Displays / scale | Check | Result / notes |
 | --- | --- | --- | --- | --- | --- |
 |  |  |  |  |  |  |
+
+## Pending cross-distribution issue
+
+- **CachyOS hint target detection:** The app was reported usable on Debian. On a separate CachyOS system, Hint Mode failed to detect clickable items, while Grid Mode displayed its numbers and worked normally. The cause has not been established. Reproduce and investigate on CachyOS, recording the desktop, Qt, AT-SPI, and display details before proposing a fix.
