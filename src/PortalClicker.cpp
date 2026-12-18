@@ -279,28 +279,7 @@ void PortalClicker::dispatchClick(const QPointF &point,
             return;
         }
         clickInFlight_ = true;
-        auto message = QDBusMessage::createMethodCall(QString::fromLatin1(service),
-            QString::fromLatin1(desktopPath), QString::fromLatin1(remoteInterface),
-            QStringLiteral("NotifyPointerMotion"));
-        message.setArguments({QVariant::fromValue(QDBusObjectPath(sessionPath_)), QVariantMap{},
-                              point.x() - origin->x(), point.y() - origin->y()});
-        auto *watcher = new QDBusPendingCallWatcher(QDBusConnection::sessionBus().asyncCall(message), this);
-        const QString session = sessionPath_;
-        connect(watcher, &QDBusPendingCallWatcher::finished, this,
-                [this, watcher, session, point, currentPointer, button] {
-            const QDBusPendingReply<> reply = *watcher;
-            watcher->deleteLater();
-            if (step_ != Step::Ready || sessionPath_ != session) return;
-            if (reply.isError()) {
-                clickInFlight_ = false;
-                error_ = QStringLiteral("Pointer motion failed: %1").arg(reply.error().message());
-                emit clickFinished(false, error_);
-                return;
-            }
-            // The portal does not promise one-to-one relative motion. Observe
-            // KWin's resulting cursor position before sending a click.
-            verifyRelativeMotion(point, currentPointer, session, 20, button);
-        });
+        sendRelativeMotion({point, *origin, currentPointer, sessionPath_, button});
         return;
     }
     bool geometryMatches = false;
@@ -344,17 +323,54 @@ void PortalClicker::dispatchClick(const QPointF &point,
     });
 }
 
-void PortalClicker::verifyRelativeMotion(
-    const QPointF &point, const std::function<std::optional<QPointF>()> &currentPointer,
-    const QString &session, int attemptsLeft, Button button) {
-    QTimer::singleShot(20, this, [this, point, currentPointer, session, attemptsLeft, button] {
-        if (step_ != Step::Ready || sessionPath_ != session) return;
-        const auto actual = currentPointer();
-        if (actual && std::isfinite(actual->x()) && std::isfinite(actual->y()) &&
-            std::hypot(actual->x() - point.x(), actual->y() - point.y()) <= 3.0) {
-            sendButton(1, button);
-        } else if (attemptsLeft > 1) {
-            verifyRelativeMotion(point, currentPointer, session, attemptsLeft - 1, button);
+void PortalClicker::sendRelativeMotion(RelativeMotion motion) {
+    const QPointF delta = motion.target - motion.origin;
+    auto message = QDBusMessage::createMethodCall(QString::fromLatin1(service),
+        QString::fromLatin1(desktopPath), QString::fromLatin1(remoteInterface),
+        QStringLiteral("NotifyPointerMotion"));
+    message.setArguments({QVariant::fromValue(QDBusObjectPath(sessionPath_)), QVariantMap{},
+                          delta.x(), delta.y()});
+    auto *watcher = new QDBusPendingCallWatcher(QDBusConnection::sessionBus().asyncCall(message), this);
+    connect(watcher, &QDBusPendingCallWatcher::finished, this,
+            [this, watcher, motion] {
+        const QDBusPendingReply<> reply = *watcher;
+        watcher->deleteLater();
+        if (step_ != Step::Ready || sessionPath_ != motion.session) return;
+        if (reply.isError()) {
+            clickInFlight_ = false;
+            error_ = QStringLiteral("Pointer motion failed: %1").arg(reply.error().message());
+            emit clickFinished(false, error_);
+            return;
+        }
+        // The portal does not promise one-to-one relative motion. Observe
+        // KWin's resulting cursor position before sending a click.
+        verifyRelativeMotion(motion);
+    });
+}
+
+void PortalClicker::verifyRelativeMotion(RelativeMotion motion) {
+    QTimer::singleShot(20, this, [this, motion]() mutable {
+        if (step_ != Step::Ready || sessionPath_ != motion.session) return;
+        const auto actual = motion.currentPointer();
+        const QPointF point = motion.target;
+        const auto distance = [point](QPointF pos) {
+            return std::hypot(pos.x() - point.x(), pos.y() - point.y());
+        };
+        if (actual && distance(*actual) <= 3.0) {
+            sendButton(1, motion.button);
+        } else if (--motion.pollsLeft > 0) {
+            // A screen edge can absorb part of a relative move. Only correct
+            // after two stable samples showing progress, never on stale origin data.
+            if (motion.correctionsLeft > 0 && actual && actual == motion.previous &&
+                distance(*actual) < distance(motion.origin)) {
+                --motion.correctionsLeft;
+                motion.origin = *actual;
+                motion.previous.reset();
+                sendRelativeMotion(motion);
+            } else {
+                motion.previous = actual;
+                verifyRelativeMotion(motion);
+            }
         } else {
             qWarning() << "Portal relative motion ended at"
                        << (actual ? QVariant(*actual) : QVariant()) << "instead of" << point;

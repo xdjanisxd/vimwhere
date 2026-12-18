@@ -52,6 +52,9 @@ public:
     QVector<QPair<int, uint>> buttonEvents;
     QPointF pointer{20, 20};
     bool unpositioned = false;
+    bool shortMotion = false;
+    bool blocked = false;
+    QVector<QPointF> presses;
 
     QDBusObjectPath responsePath(const QString &sender, const QVariantMap &options,
                                  const QVariantMap &results) {
@@ -108,7 +111,13 @@ public slots:
     }
     void NotifyPointerMotion(const QDBusObjectPath &, const QVariantMap &, double dx, double dy) {
         ++portal_->motionCalls;
+        if (portal_->blocked) return;
         portal_->pointer += QPointF(dx, dy);
+        // Model a monitor crossing consuming 100 logical pixels.
+        if (portal_->shortMotion && portal_->motionCalls == 1)
+            portal_->pointer.ry() -= 100;
+        if (portal_->shortMotion && portal_->motionCalls == 3)
+            portal_->pointer.rx() += 100;
     }
     void NotifyPointerMotionAbsolute(const QDBusObjectPath &, const QVariantMap &, uint,
                                      double x, double y) {
@@ -118,6 +127,7 @@ public slots:
     }
     void NotifyPointerButton(const QDBusObjectPath &, const QVariantMap &, int button, uint state) {
         ++portal_->buttonCalls;
+        if (state) portal_->presses.append(portal_->pointer);
         portal_->buttonEvents.push_back({button, state});
     }
 private:
@@ -163,6 +173,9 @@ int main(int argc, char **argv) {
     }
     FakePortal portal;
     portal.unpositioned = app.arguments().contains(QStringLiteral("--unpositioned"));
+    portal.shortMotion = app.arguments().contains(QStringLiteral("--short-motion"));
+    portal.blocked = app.arguments().contains(QStringLiteral("--blocked"));
+    const QPointF first(320, 280), second(120, 80);
     const bool restartPortal = app.arguments().contains(QStringLiteral("--restart-portal"));
     RemoteDesktop remote(&portal);
     ScreenCast screen(&portal);
@@ -187,7 +200,7 @@ int main(int argc, char **argv) {
                     }
                 });
             } else
-                clicker.clickGlobal(QPointF(120, 80), [&] { return std::optional<QPointF>(portal.pointer); });
+                clicker.clickGlobal(first, [&] { return std::optional<QPointF>(portal.pointer); });
         }
     });
     QObject::connect(&clicker, &PortalClicker::clickFinished, &app,
@@ -198,7 +211,7 @@ int main(int argc, char **argv) {
             return;
         }
         if (completedClicks++ == 0)
-            clicker.clickGlobal(QPointF(120, 80), [&] { return std::optional<QPointF>(portal.pointer); },
+            clicker.clickGlobal(second, [&] { return std::optional<QPointF>(portal.pointer); },
                                 PortalClicker::Button::Right);
         else
             app.quit();
@@ -216,15 +229,19 @@ int main(int argc, char **argv) {
     QTimer::singleShot(5000, &app, [&] { error = QStringLiteral("timed out"); app.quit(); });
     clicker.prepare();
     app.exec();
+    if (portal.blocked)
+        return error == QStringLiteral("Portal pointer did not reach the selected target") &&
+               portal.motionCalls == 1 && portal.buttonCalls == 0 ? 0 : 1;
     const int expectedSessions = restartPortal ? 2 : 1;
     if (!error.isEmpty() || readyCount != expectedSessions || !clicker.isReady() ||
         lostPortal != restartPortal || portal.selectDevicesCalls != expectedSessions ||
         portal.selectSourcesCalls != expectedSessions || portal.startCalls != expectedSessions ||
+        portal.presses != QVector<QPointF>{first, second} ||
         completedClicks != 2 || portal.buttonCalls != 4 ||
         portal.buttonEvents != QVector<QPair<int, uint>>{{0x110, 1}, {0x110, 0},
                                                         {0x111, 1}, {0x111, 0}} ||
-        (portal.unpositioned && (portal.motionCalls != 2 || portal.absoluteMotionCalls != 0 ||
-                                 portal.pointer != QPointF(120, 80))) ||
+        (portal.unpositioned && (portal.motionCalls != (portal.shortMotion ? 4 : 2) || portal.absoluteMotionCalls != 0 ||
+                                 portal.pointer != second)) ||
         (!portal.unpositioned && (portal.motionCalls != 0 || portal.absoluteMotionCalls != 2))) {
         qCritical() << "Portal session regression failed:" << error
                     << "ready sessions:" << readyCount << "lost portal:" << lostPortal

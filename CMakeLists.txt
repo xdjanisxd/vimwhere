@@ -60,9 +60,14 @@ if(BUILD_TESTING)
         add_test(NAME portal_session COMMAND "${DBUS_RUN_SESSION}" -- $<TARGET_FILE:portal-session-test>)
         add_test(NAME portal_session_unpositioned
             COMMAND "${DBUS_RUN_SESSION}" -- $<TARGET_FILE:portal-session-test> --unpositioned)
+        add_test(NAME portal_session_short_motion
+            COMMAND "${DBUS_RUN_SESSION}" -- $<TARGET_FILE:portal-session-test> --unpositioned --short-motion)
+        add_test(NAME portal_session_blocked
+            COMMAND "${DBUS_RUN_SESSION}" -- $<TARGET_FILE:portal-session-test> --unpositioned --blocked)
         add_test(NAME portal_session_restart
             COMMAND "${DBUS_RUN_SESSION}" -- $<TARGET_FILE:portal-session-test> --restart-portal)
         set_tests_properties(portal_session portal_session_unpositioned portal_session_restart
+            portal_session_short_motion portal_session_blocked
             PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
     endif()
     qt_add_executable(qml-smoke tests/qml_smoke.cpp)

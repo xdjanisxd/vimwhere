@@ -49,9 +49,18 @@ private:
     void dispatchClick(const QPointF &point,
                        const std::function<std::optional<QPointF>()> &currentPointer,
                        Button button);
-    void verifyRelativeMotion(const QPointF &point,
-                              const std::function<std::optional<QPointF>()> &currentPointer,
-                              const QString &session, int attemptsLeft, Button button);
+    struct RelativeMotion {
+        QPointF target;
+        QPointF origin;
+        std::function<std::optional<QPointF>()> currentPointer;
+        QString session;
+        Button button;
+        int pollsLeft = 20;
+        int correctionsLeft = 2;
+        std::optional<QPointF> previous = std::nullopt;
+    };
+    void sendRelativeMotion(RelativeMotion motion);
+    void verifyRelativeMotion(RelativeMotion motion);
     void sendButton(uint state, Button button);
     void setReady(bool ready);
     void closeSession();
