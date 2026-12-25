@@ -1,5 +1,6 @@
 #include <QGuiApplication>
 #include <QQuickView>
+#include <QPointer>
 #include <QQuickItem>
 #include <QStringList>
 #include <QVariantList>
@@ -67,6 +68,28 @@ int main(int argc, char **argv) {
             return 4;
         }
     }
+
+    const QVariantMap first{{"x", 40}, {"y", 30}, {"label", "ABN"}};
+    const QVariantMap second{{"x", 80}, {"y", 30}, {"label", "BCN"}};
+    const QVariantMap third{{"x", 120}, {"y", 30}, {"label", "ACO"}};
+    root->setProperty("hintItems", QVariantList{first, second, third});
+    QList<QPointer<QQuickItem>> delegates;
+    for (auto *item : root->childItems())
+        if (item->property("modelData").isValid()) delegates.append(item);
+    if (delegates.size() != 3) return 8;
+    root->setProperty("hintPrefix", QStringLiteral("A"));
+    if (!checkVisibleText(root, {"BN", "CO"})) return 9;
+    root->setProperty("hintPrefix", QStringLiteral("AB"));
+    if (!checkVisibleText(root, {"N"})) return 10;
+    root->setProperty("hintPrefix", QString());
+    root->setProperty("hintSuffix", QStringLiteral("N"));
+    if (!checkVisibleText(root, {"AB", "BC"})) return 11;
+    root->setProperty("hintSuffix", QStringLiteral("CN"));
+    if (!checkVisibleText(root, {"B"})) return 12;
+    root->setProperty("hintSuffix", QString());
+    if (!checkVisibleText(root, {"ABN", "BCN", "ACO"})) return 13;
+    for (const auto &item : delegates)
+        if (!item || item->parentItem() != root) return 14;
 
     const QVariantMap gridCell{{QStringLiteral("x"), 10}, {QStringLiteral("y"), 20},
                                {QStringLiteral("width"), 100}, {QStringLiteral("height"), 80},

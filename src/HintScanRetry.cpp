@@ -8,6 +8,7 @@ constexpr int ProbeIntervalMs = 80;
 constexpr int ProbeCount = 5;
 constexpr int HydrationMs = ProbeCount * ProbeIntervalMs;
 constexpr int WarmLayoutMs = 10000;
+constexpr int MaxRecentLayouts = 4;
 
 QHash<QString, int> countsByWindow(const TargetScanner::Result &result) {
     QHash<QString, int> counts;
@@ -23,19 +24,41 @@ HintScanRetry::HintScanRetry(QObject *parent) : QObject(parent) {
 }
 
 void HintScanRetry::start(Probe probe, Scan scan, Done completion, IsCurrent isCurrent,
-                          QJsonObject layout) {
+                          QJsonObject layout, bool deferCollection) {
     cancel();
     m_probe = std::move(probe);
     m_scan = std::move(scan);
     m_completion = std::move(completion);
     m_isCurrent = std::move(isCurrent);
+    // Focus does not change the surfaces scanned. The caller still checks
+    // the complete snapshot for focus changes while a request is in flight.
+    layout.remove(QStringLiteral("activeWindow"));
+    layout.remove(QStringLiteral("activeScreen"));
     m_layout = std::move(layout);
-    m_tryImmediateScan = !m_layout.isEmpty() && m_layout == m_previousLayout &&
-        m_lastSuccess.isValid() && !m_lastSuccess.hasExpired(WarmLayoutMs);
+    m_recent.removeIf([](const RecentLayout &entry) {
+        return entry.lastSuccess.hasExpired(WarmLayoutMs);
+    });
+    m_warmIndex = -1;
+    for (int i = 0; i < m_recent.size(); ++i) {
+        if (m_recent[i].layout == m_layout) {
+            m_warmIndex = i;
+            break;
+        }
+    }
+    m_deferred = deferCollection;
+    m_waiting = false;
     m_startedHydration = false;
     m_active = true;
     m_elapsed.start();
     m_timer.start(0);
+}
+
+bool HintScanRetry::resumeCollection() {
+    if (!m_active || !m_deferred || m_elapsed.hasExpired(WarmLayoutMs)) return false;
+    if (m_warmIndex >= 0 && m_recent[m_warmIndex].lastSuccess.hasExpired(WarmLayoutMs)) return false;
+    m_deferred = false;
+    if (m_waiting) m_timer.start(0);
+    return true;
 }
 
 void HintScanRetry::cancel() {
@@ -60,7 +83,7 @@ void HintScanRetry::advance() {
     if (!isCurrent(generation)) return;
     const QPointer<HintScanRetry> self(this);
 
-    if (!m_tryImmediateScan && (!m_startedHydration || m_elapsed.elapsed() < HydrationMs)) {
+    if (m_warmIndex < 0 && (!m_startedHydration || m_elapsed.elapsed() < HydrationMs)) {
         // A shallow tree can appear complete before Chromium exposes its content.
         // Retain the full hydration window and use only the final collection.
         const Probe probe = m_probe;
@@ -76,28 +99,31 @@ void HintScanRetry::advance() {
         return;
     }
 
+    // Portal consent can start the probes, but only a shortcut may collect
+    // targets. Never publish coordinates gathered before that shortcut.
+    if (m_deferred) {
+        m_waiting = true;
+        return;
+    }
     const Scan scan = m_scan;
     scan([self, generation](TargetScanner::Result result) {
         if (!self || !self->isCurrent(generation)) return;
         const auto counts = countsByWindow(result);
-        if (self->m_tryImmediateScan) {
-            self->m_tryImmediateScan = false;
+        if (self->m_warmIndex >= 0) {
+            const auto previous = self->m_recent.takeAt(std::exchange(self->m_warmIndex, -1));
             bool covered = result.error.isEmpty();
-            for (auto it = self->m_previousCounts.cbegin(); it != self->m_previousCounts.cend(); ++it)
+            for (auto it = previous.counts.cbegin(); it != previous.counts.cend(); ++it)
                 if (counts.value(it.key()) < it.value()) covered = false;
             if (!covered) {
-                self->m_lastSuccess.invalidate();
                 self->m_elapsed.restart();
                 self->m_timer.start(0);
                 return;
             }
         }
-        if (result.error.isEmpty() && !counts.isEmpty()) {
-            self->m_previousCounts = counts;
-            self->m_previousLayout = self->m_layout;
-            self->m_lastSuccess.start();
-        } else {
-            self->m_lastSuccess.invalidate();
+        if (!self->m_layout.isEmpty() && result.error.isEmpty() && !counts.isEmpty()) {
+            if (self->m_recent.size() == MaxRecentLayouts) self->m_recent.removeFirst();
+            self->m_recent.push_back({self->m_layout, {}, counts});
+            self->m_recent.last().lastSuccess.start();
         }
         self->complete(std::move(result));
     });

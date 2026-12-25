@@ -32,6 +32,7 @@ private:
     enum class Mode { Idle, Hints, Grid, Error };
     void setupTray();
     void openHints();
+    void prepareHints(bool deferCollection);
     void startHintScan();
     void cancelHintScan();
     bool isHintScanCurrent() const;
@@ -40,6 +41,7 @@ private:
     void closeMode();
     void handleKey(int key, const QString &text);
     void render(bool measureHintPresentation = false);
+    void updateHintFilter();
     void ensureOverlays();
     void selectHint(int index, PortalClicker::Button button);
     void selectGrid();
@@ -61,6 +63,8 @@ private:
     QString m_error;
     Mode m_mode = Mode::Idle;
     std::optional<QJsonObject> m_hintLayout;
+    bool m_prepareAfterConsent = false;
+    bool m_preparingHints = false;
     QElapsedTimer m_hintOpenedAt;
     QMetaObject::Connection m_hintFrameConnection;
     quint64 m_hintInvocation = 0;

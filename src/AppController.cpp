@@ -17,6 +17,7 @@
 #include <QVariantMap>
 #include <QDebug>
 #include <KGlobalAccel>
+#include <algorithm>
 
 namespace {
 Q_LOGGING_CATEGORY(hintPerformance, "vimwhere.hints.performance", QtWarningMsg)
@@ -57,6 +58,12 @@ void logHintScan(quint64 invocation, const char *phase, int attempt, const QElap
 
 AppController::AppController(QObject *parent)
     : QObject(parent), m_kwin(this), m_portal(this) {
+    connect(&m_portal, &PortalClicker::readyChanged, this, [this](bool ready) {
+        if (ready && m_prepareAfterConsent && m_kwin.isReady()) {
+            m_prepareAfterConsent = false;
+            prepareHints(true);
+        }
+    });
     connect(&m_portal, &PortalClicker::clickFinished, this,
         [this](bool success, const QString &error) { if (!success) showError(error); });
     connect(&m_portal, &PortalClicker::sessionFailed, this,
@@ -161,9 +168,15 @@ void AppController::ensureOverlays() {
 }
 
 void AppController::openHints() {
-    const QElapsedTimer openedAt = startedTimer();
+    m_hintOpenedAt = startedTimer();
+    if (m_preparingHints && m_portal.isReady() && isHintScanCurrent() &&
+        (!m_hintScanRetry.isActive() || m_hintScanRetry.resumeCollection())) {
+        m_preparingHints = false;
+        return;
+    }
     closeMode();
     if (!m_portal.isReady()) {
+        m_prepareAfterConsent = true;
         m_portal.prepare();
         qInfo() << "Complete the portal permission dialog, then invoke hints again";
         return;
@@ -172,7 +185,11 @@ void AppController::openHints() {
         showError(QStringLiteral("KWin geometry bridge is not ready: %1").arg(m_kwin.errorString()));
         return;
     }
-    m_hintOpenedAt = openedAt;
+    prepareHints(false);
+}
+
+void AppController::prepareHints(bool deferCollection) {
+    m_preparingHints = deferCollection;
     const quint64 invocation = ++m_hintInvocation;
     m_hintProbeNumber = 0;
     m_hintScanNumber = 0;
@@ -181,7 +198,11 @@ void AppController::openHints() {
         if (!isHintScanCurrent()) { cancelHintScan(); return; }
         qCDebug(hintPerformance).nospace() << "hint=" << invocation << " phase=accessibility elapsed_ms="
             << timer.elapsed() << " ok=" << error.isEmpty();
-        if (!error.isEmpty()) { showError(error); return; }
+        if (!error.isEmpty()) {
+            if (m_preparingHints) cancelHintScan();
+            else showError(error);
+            return;
+        }
         startHintScan();
     });
 }
@@ -217,7 +238,7 @@ void AppController::startHintScan() {
             m_mode = Mode::Hints;
             render(hintPerformance().isDebugEnabled());
         },
-        [this] { return isHintScanCurrent(); }, *m_hintLayout);
+        [this] { return isHintScanCurrent(); }, *m_hintLayout, m_preparingHints);
 }
 
 bool AppController::isHintScanCurrent() const {
@@ -225,6 +246,7 @@ bool AppController::isHintScanCurrent() const {
 }
 
 void AppController::cancelHintScan() {
+    m_preparingHints = false;
     m_hintScanRetry.cancel();
     m_hintScanWorker.cancel();
     m_hintLayout.reset();
@@ -258,6 +280,7 @@ void AppController::showError(const QString &error) {
 }
 
 void AppController::closeMode() {
+    m_prepareAfterConsent = false;
     cancelHintScan();
     for (OverlayView *view : m_overlays) {
         view->setKeyboardOwner(false);
@@ -371,12 +394,37 @@ void AppController::render(bool measureHintPresentation) {
     m_overlays[focusIndex]->requestActivate();
 }
 
+void AppController::updateHintFilter() {
+    const bool reverse = NavigationMath::isReverseHintInput(m_hintInput);
+    QString suffix;
+    if (reverse) {
+        suffix = m_hintInput;
+        std::reverse(suffix.begin(), suffix.end());
+    }
+    for (OverlayView *view : m_overlays) {
+        auto *root = view->rootObject();
+        // A development binary may load an older installed overlay.
+        if (!root || !root->property("hintPrefix").isValid()) {
+            render();
+            return;
+        }
+        root->setProperty("hintPrefix", reverse ? QString() : m_hintInput);
+        root->setProperty("hintSuffix", suffix);
+    }
+}
+
 void AppController::handleKey(int key, const QString &text) {
     if (key == Qt::Key_Escape) { closeMode(); return; }
     if (m_mode == Mode::Error) return;
     if (key == Qt::Key_Backspace) {
-        if (m_mode == Mode::Hints && !m_hintInput.isEmpty()) m_hintInput.chop(1);
-        else if (m_mode == Mode::Grid && !m_gridHistory.isEmpty()) {
+        if (m_mode == Mode::Hints) {
+            if (!m_hintInput.isEmpty()) {
+                m_hintInput.chop(1);
+                updateHintFilter();
+            }
+            return;
+        }
+        if (m_mode == Mode::Grid && !m_gridHistory.isEmpty()) {
             m_gridBounds = m_gridHistory.takeLast();
             m_gridMessage.clear();
         } else if (m_mode == Mode::Grid && !m_gridScreenSelect) {
@@ -399,7 +447,7 @@ void AppController::handleKey(int key, const QString &text) {
                     ? PortalClicker::Button::Right : PortalClicker::Button::Left);
             } else {
                 m_hintInput = candidate;
-                render();
+                updateHintFilter();
             }
             return;
         }

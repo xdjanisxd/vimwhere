@@ -3,6 +3,7 @@
 #include "../src/HintScanWorker.h"
 
 #include <QCoreApplication>
+#include <QJsonArray>
 #include <QElapsedTimer>
 #include <QEventLoop>
 #include <QFile>
@@ -103,37 +104,97 @@ void testSlowProbe() {
     check(probes == 1, "Collect immediately after a probe consumes the hydration window");
 }
 
+void testDeferredCollection() {
+    HintScanRetry retry;
+    QEventLoop loop;
+    int probes = 0;
+    bool requested = false;
+    retry.start([&](HintScanRetry::ProbeDone done) {
+        check(!requested, "Do not repeat completed preparation after the shortcut");
+        ++probes;
+        done(probeResult(ProbeStatus::Ready));
+    }, [&](HintScanRetry::Done done) {
+        check(requested && probes > 0, "Consent alone must not collect targets");
+        done(resultForTarget(1));
+    }, [&](TargetScanner::Result) { loop.quit(); }, [] { return true; }, {}, true);
+    QTimer::singleShot(500, Qt::PreciseTimer, &loop, [&] {
+        requested = true;
+        check(retry.resumeCollection(), "Reuse the completed hydration window");
+    });
+    runLoop(loop);
+    check(!retry.resumeCollection(), "A completed request cannot be resumed twice");
+
+    HintScanRetry::ProbeDone pending;
+    retry.start([&](HintScanRetry::ProbeDone done) {
+        pending = std::move(done);
+        loop.quit();
+    }, [](HintScanRetry::Done) { check(false, "Cancelled preparation cannot scan"); },
+    [](TargetScanner::Result) { check(false, "Cancelled preparation cannot publish"); },
+    [] { return true; }, {}, true);
+    runLoop(loop);
+    check(retry.resumeCollection(), "Join a probe already in progress");
+    retry.cancel();
+    pending(probeResult(ProbeStatus::Ready));
+    check(!retry.isActive() && !retry.resumeCollection(), "Cancellation discards preparation");
+}
+
 void testRepeatedLayout() {
     HintScanRetry retry;
     QEventLoop loop;
     int probes = 0, scans = 0;
-    auto invoke = [&](int layout, bool firstScanMissing) {
+    const auto makeLayout = [](const QStringList &windowIds, const QString &activeWindow,
+                               const QString &activeScreen) {
+        QJsonArray windows;
+        for (int i = 0; i < windowIds.size(); ++i) {
+            windows.append(QJsonObject{{QStringLiteral("id"), windowIds[i]},
+                                       {QStringLiteral("pid"), 100 + i}});
+        }
+        return QJsonObject{{QStringLiteral("windows"), windows},
+                           {QStringLiteral("activeWindow"), activeWindow},
+                           {QStringLiteral("activeScreen"), activeScreen}};
+    };
+    auto invoke = [&](const QStringList &windowIds, const QString &targetWindow,
+                      const QString &activeWindow,
+                      const QString &activeScreen, bool firstScanMissing) {
         probes = scans = 0;
         retry.start([&](HintScanRetry::ProbeDone done) {
             ++probes;
             done(probeResult(ProbeStatus::Ready));
         }, [&](HintScanRetry::Done done) {
             ++scans;
-            auto result = resultForTarget(layout * 10 + scans);
+            auto result = resultForTarget(windowIds.size() * 10 + scans);
             result.targets.first().windowId = firstScanMissing && scans == 1
-                ? QStringLiteral("other") : QStringLiteral("main");
+                ? QStringLiteral("other") : targetWindow;
             done(std::move(result));
         }, [&](TargetScanner::Result result) {
-            check(result.targets.first().windowId == QStringLiteral("main") &&
-                  result.targets.first().globalPoint.x() == layout * 10 + scans,
+            check(result.targets.first().windowId == targetWindow &&
+                  result.targets.first().globalPoint.x() == windowIds.size() * 10 + scans,
                   "Show only targets from the latest complete scan");
             loop.quit();
-        }, [] { return true; }, {{QStringLiteral("layout"), layout}});
+        }, [] { return true; }, makeLayout(windowIds, activeWindow, activeScreen));
         runLoop(loop);
     };
-    invoke(1, false);
+    const QStringList layoutA{QStringLiteral("main"), QStringLiteral("secondary")};
+    const QStringList layoutB{QStringLiteral("main"), QStringLiteral("third")};
+    const QStringList layoutC{QStringLiteral("main"), QStringLiteral("fourth")};
+    const QStringList layoutD{QStringLiteral("main"), QStringLiteral("fifth")};
+    invoke(layoutA, QStringLiteral("main"), QStringLiteral("main"), QStringLiteral("screen-1"), false);
     check(probes > 0 && scans == 1, "Hydrate a new layout");
-    invoke(1, false);
+    invoke(layoutA, QStringLiteral("main"), QStringLiteral("main"), QStringLiteral("screen-1"), false);
     check(probes == 0 && scans == 1, "Repeated layout should scan immediately");
-    invoke(1, true);
+    invoke(layoutB, QStringLiteral("third"), QStringLiteral("main"), QStringLiteral("screen-1"), false);
+    check(probes > 0 && scans == 1, "A changed windows array must hydrate as a new layout");
+    invoke(layoutC, QStringLiteral("fourth"), QStringLiteral("main"), QStringLiteral("screen-1"), false);
+    check(probes > 0 && scans == 1, "Hydrate a third distinct layout");
+    invoke(layoutD, QStringLiteral("fifth"), QStringLiteral("main"), QStringLiteral("screen-1"), false);
+    check(probes > 0 && scans == 1, "Hydrate a fourth distinct layout");
+    invoke(layoutA, QStringLiteral("main"), QStringLiteral("secondary"), QStringLiteral("screen-2"), false);
+    check(probes == 0 && scans == 1,
+          "Returning to a cached layout must skip probes despite active window or screen changes");
+    invoke(layoutA, QStringLiteral("main"), QStringLiteral("main"), QStringLiteral("screen-1"), true);
     check(probes > 0 && scans == 2, "Recover a previously visible window after a partial warm scan");
-    invoke(2, false);
-    check(probes > 0 && scans == 1, "Hydrate on window or focus changes");
+    invoke(layoutB, QStringLiteral("third"), QStringLiteral("main"), QStringLiteral("screen-1"), false);
+    check(probes == 0 && scans == 1, "Keep a separate cached count for each layout");
 }
 
 void testDisappearingTarget() {
@@ -411,6 +472,7 @@ int main(int argc, char **argv) {
 
     testHydrationAndFinalSnapshot();
     testSlowProbe();
+    testDeferredCollection();
     testRepeatedLayout();
     testDisappearingTarget();
     testFailedProbe();
