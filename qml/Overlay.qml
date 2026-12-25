@@ -1,9 +1,12 @@
+pragma ComponentBehavior: Bound
 import QtQuick
 
 Item {
     id: root
     property string prompt: ""
     property var hintItems: []
+    property string hintPrefix: ""
+    property string hintSuffix: ""
     property var gridItems: []
 
     component OutlinedText: Text {
@@ -33,7 +36,11 @@ Item {
             required property var modelData
             x: Math.max(0, Math.min(modelData.x - width / 2, root.width - width))
             y: Math.max(0, Math.min(modelData.y - height / 2, root.height - height))
-            text: modelData.label
+            visible: (!root.hintPrefix || modelData.label.startsWith(root.hintPrefix))
+                     && (!root.hintSuffix || modelData.label.endsWith(root.hintSuffix))
+            text: visible && (root.hintPrefix || root.hintSuffix)
+                  ? modelData.label.slice(root.hintPrefix.length, modelData.label.length - root.hintSuffix.length)
+                  : modelData.label
             color: "#ffd000"
             font.pixelSize: 18
         }

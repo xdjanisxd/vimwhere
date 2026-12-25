@@ -4,6 +4,7 @@
 #include <QDebug>
 #include <QSet>
 #include <algorithm>
+#include <array>
 
 static bool check(bool value, const char *name) {
     if (!value) qCritical() << "FAIL:" << name;
@@ -18,10 +19,13 @@ int main(int argc, char **argv) {
     ok &= check(NavigationMath::hintCodeLength(170) == 3, "170 hints use three keys");
     ok &= check(NavigationMath::hintCodeLength(4394) == 3, "4394 hints use three keys");
     ok &= check(NavigationMath::hintCodeLength(4395) == 4, "4395 hints use four keys");
-    for (const int count : {1, 169, 900, 4395}) {
+    for (const int count : {1, 13, 50, 169, 170, 300, 338, 500, 900, 4394, 4395}) {
+        std::array<int, NavigationMath::hintEndAlphabetSize> left{}, right{};
         QSet<QString> codes;
         for (int i = 0; i < count; ++i) {
             const QString label = NavigationMath::hintLabel(i, NavigationMath::hintCodeLength(count));
+            ++left.at(label.front().unicode() - 'A');
+            ++right.at(label.back().unicode() - 'N');
             QString reverse = label;
             std::reverse(reverse.begin(), reverse.end());
             codes.insert(label);
@@ -29,6 +33,10 @@ int main(int argc, char **argv) {
             ok &= check(!NavigationMath::isReverseHintInput(label) &&
                             NavigationMath::isReverseHintInput(reverse),
                         "the first key distinguishes forward and reverse labels");
+        }
+        for (const auto &groups : {left, right}) {
+            const auto [smallest, largest] = std::minmax_element(groups.begin(), groups.end());
+            ok &= check(*largest - *smallest <= 1, "first key groups are balanced in both directions");
         }
         ok &= check(codes.size() == 2 * count, "forward and reverse hint codes are unique");
     }

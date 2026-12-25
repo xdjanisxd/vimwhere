@@ -46,6 +46,10 @@ void OverlayView::setPresentation(const QString &prompt,
     if (!rootObject()) return;
     rootObject()->setProperty("prompt", prompt);
     rootObject()->setProperty("hintItems", hints);
+    if (rootObject()->property("hintPrefix").isValid()) {
+        rootObject()->setProperty("hintPrefix", QString());
+        rootObject()->setProperty("hintSuffix", QString());
+    }
     rootObject()->setProperty("gridItems", grid);
     // Layer-shell keyboard interactivity is double-buffered with the surface.
     // Keep persistent overlays updating after presentation changes so those

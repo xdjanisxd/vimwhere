@@ -18,7 +18,8 @@ public:
 
     explicit HintScanRetry(QObject *parent = nullptr);
     void start(Probe probe, Scan scan, Done completion, IsCurrent isCurrent,
-               QJsonObject layout = {});
+               QJsonObject layout = {}, bool deferCollection = false);
+    bool resumeCollection();
     void cancel();
     bool isActive() const { return m_active; }
 
@@ -36,9 +37,14 @@ private:
     quint64 m_generation = 0;
     bool m_startedHydration = false;
     QJsonObject m_layout;
-    QJsonObject m_previousLayout;
-    QElapsedTimer m_lastSuccess;
-    QHash<QString, int> m_previousCounts;
-    bool m_tryImmediateScan = false;
+    struct RecentLayout {
+        QJsonObject layout;
+        QElapsedTimer lastSuccess;
+        QHash<QString, int> counts;
+    };
+    QVector<RecentLayout> m_recent;
+    int m_warmIndex = -1;
+    bool m_deferred = false;
+    bool m_waiting = false;
     bool m_active = false;
 };

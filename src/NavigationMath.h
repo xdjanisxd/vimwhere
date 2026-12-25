@@ -38,13 +38,16 @@ inline int hintCodeLength(int count) {
 
 inline QString hintLabel(int index, int length) {
     QString result(length, QLatin1Char('A'));
-    result[length - 1] = QChar('A' + hintEndAlphabetSize + index % hintEndAlphabetSize);
+    const int end = index % hintEndAlphabetSize;
+    result[length - 1] = QChar('A' + hintEndAlphabetSize + end);
     index /= hintEndAlphabetSize;
     for (int i = length - 2; i > 0; --i) {
         result[i] = QChar('A' + index % hintAlphabetSize);
         index /= hintAlphabetSize;
     }
-    result[0] = QChar('A' + index);
+    // Rotate each block of 13 starts by its end letter. Both ends cycle
+    // evenly, and the end still determines how to undo the rotation.
+    result[0] = QChar('A' + (index + end) % hintEndAlphabetSize);
     return result;
 }
 
