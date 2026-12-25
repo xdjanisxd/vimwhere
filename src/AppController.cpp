@@ -18,6 +18,7 @@
 #include <QDebug>
 #include <KGlobalAccel>
 #include <algorithm>
+#include <utility>
 
 namespace {
 Q_LOGGING_CATEGORY(hintPerformance, "vimwhere.hints.performance", QtWarningMsg)
@@ -64,8 +65,28 @@ AppController::AppController(QObject *parent)
             prepareHints(true);
         }
     });
+    m_refreshTimer.setSingleShot(true);
+    m_refreshTimer.setInterval(60);
+    connect(&m_refreshTimer, &QTimer::timeout, this, [this] {
+        render();
+        prepareHints(false);
+    });
     connect(&m_portal, &PortalClicker::clickFinished, this,
-        [this](bool success, const QString &error) { if (!success) showError(error); });
+        [this](bool success, const QString &error) {
+            const auto pending = std::exchange(m_pendingClick, std::nullopt);
+            if (!pending) return;
+            if (*pending == 0) {
+                if (!success && m_mode == Mode::Idle) showError(error);
+                return;
+            }
+            if (m_mode != Mode::ClickingHint || *pending != m_hintInvocation) return;
+            if (!success) { showError(error); return; }
+            // KWin may have focused the clicked window while the layer still
+            // reports Exclusive. Commit None before requesting it again on
+            // the next frame, otherwise repeating Exclusive has no effect.
+            for (OverlayView *view : m_overlays) view->setKeyboardOwner(false);
+            refreshHints(true);
+        });
     connect(&m_portal, &PortalClicker::sessionFailed, this,
         [this](const QString &error) { showError(QStringLiteral("Pointer permission failed: %1").arg(error)); });
     connect(qApp, &QGuiApplication::screenAdded, this, [this] {
@@ -86,7 +107,7 @@ AppController::AppController(QObject *parent)
     });
     connect(&m_kwin, &KWinBridge::snapshotChanged, this, [this] {
         if (!m_hintLayout || isHintScanCurrent()) return;
-        if (m_mode == Mode::RefreshingHints) closeMode();
+        if (m_mode == Mode::RefreshingHints) refreshHints(true);
         else cancelHintScan();
     });
 }
@@ -174,6 +195,8 @@ void AppController::openHints() {
     if (m_preparingHints && m_portal.isReady() && isHintScanCurrent() &&
         (!m_hintScanRetry.isActive() || m_hintScanRetry.resumeCollection())) {
         m_preparingHints = false;
+        m_mode = Mode::RefreshingHints;
+        render();
         return;
     }
     closeMode();
@@ -187,7 +210,23 @@ void AppController::openHints() {
         showError(QStringLiteral("KWin geometry bridge is not ready: %1").arg(m_kwin.errorString()));
         return;
     }
+    m_mode = Mode::RefreshingHints;
+    render();
     prepareHints(false);
+}
+
+void AppController::refreshHints(bool waitForLayout) {
+    // Retire old labels immediately. Space keeps the current keyboard owner.
+    m_hintOpenedAt = startedTimer();
+    cancelHintScan();
+    m_mode = Mode::RefreshingHints;
+    m_hints.clear();
+    m_hintInput.clear();
+    for (OverlayView *view : m_overlays)
+        view->setPresentation(QStringLiteral("İpuçları yenileniyor…"), {}, {});
+    // A click can activate a window or open a menu after the button release.
+    if (waitForLayout) m_refreshTimer.start();
+    else prepareHints(false);
 }
 
 void AppController::prepareHints(bool deferCollection) {
@@ -198,7 +237,7 @@ void AppController::prepareHints(bool deferCollection) {
     m_hintLayout = hintLayout(m_kwin.snapshot());
     m_hintScanWorker.prepare([this, invocation, timer = startedTimer()](const QString &error) {
         if (!isHintScanCurrent()) {
-            if (m_mode == Mode::RefreshingHints) closeMode();
+            if (m_mode == Mode::RefreshingHints) refreshHints(true);
             else cancelHintScan();
             return;
         }
@@ -234,12 +273,17 @@ void AppController::startHintScan() {
                 });
         },
         [this](TargetScanner::Result result) {
-            if (!result.error.isEmpty()) { showError(result.error); return; }
+            if (!result.error.isEmpty()) {
+                if (m_mode != Mode::RefreshingHints) { showError(result.error); return; }
+                m_hintLayout.reset();
+                m_mode = Mode::Hints;
+                for (OverlayView *view : m_overlays)
+                    view->setPresentation(result.error + QStringLiteral("  [Space / Esc]"), {}, {});
+                return;
+            }
             m_hintLayout.reset();
             m_hints = std::move(result.targets);
-            const int length = NavigationMath::hintCodeLength(m_hints.size());
-            for (int i = 0; i < m_hints.size(); ++i)
-                m_hints[i].label = NavigationMath::hintLabel(i, length);
+            m_hintLabels.assign(m_hints);
             m_hintInput.clear();
             m_mode = Mode::Hints;
             render(hintPerformance().isDebugEnabled());
@@ -252,6 +296,7 @@ bool AppController::isHintScanCurrent() const {
 }
 
 void AppController::cancelHintScan() {
+    m_refreshTimer.stop();
     m_preparingHints = false;
     m_hintScanRetry.cancel();
     m_hintScanWorker.cancel();
@@ -339,6 +384,7 @@ void AppController::render(bool measureHintPresentation) {
     QString prompt;
     if (m_mode == Mode::Error) prompt = QStringLiteral("Vimwhere: %1").arg(m_error);
     else if (m_mode == Mode::Grid) prompt = m_gridMessage;
+    else if (m_mode == Mode::RefreshingHints) prompt = QStringLiteral("İpuçları aranıyor…");
     int focusIndex = 0;
     const QString active = m_kwin.snapshot().value(QStringLiteral("activeScreen")).toString();
     for (int i = 0; i < m_overlays.size(); ++i)
@@ -421,17 +467,9 @@ void AppController::updateHintFilter() {
 
 void AppController::handleKey(int key, const QString &text) {
     if (key == Qt::Key_Escape) { closeMode(); return; }
-    if (m_mode == Mode::Error || m_mode == Mode::RefreshingHints) return;
+    if (m_mode == Mode::Error || m_mode == Mode::RefreshingHints || m_mode == Mode::ClickingHint) return;
     if (m_mode == Mode::Hints && key == Qt::Key_Space) {
-        // Keep keyboard ownership for Escape while retiring the old targets.
-        m_hintOpenedAt = startedTimer();
-        cancelHintScan();
-        m_mode = Mode::RefreshingHints;
-        m_hints.clear();
-        m_hintInput.clear();
-        for (OverlayView *view : m_overlays)
-            view->setPresentation(QStringLiteral("İpuçları yenileniyor…"), {}, {});
-        prepareHints(false);
+        refreshHints(false);
         return;
     }
     if (key == Qt::Key_Backspace) {
@@ -495,14 +533,31 @@ void AppController::handleKey(int key, const QString &text) {
 
 void AppController::selectHint(int index, PortalClicker::Button button) {
     const HintTarget target = m_hints[index];
-    closeMode();
-    QTimer::singleShot(90, &m_portal, [this, target, button] {
+    const quint64 invocation = m_hintInvocation;
+    cancelHintScan();
+    m_mode = Mode::ClickingHint;
+    m_hints.clear();
+    m_hintInput.clear();
+    for (OverlayView *view : m_overlays) view->setPresentation(QString(), {}, {});
+    QTimer::singleShot(90, this, [this, target, button, invocation] {
+        if (m_mode != Mode::ClickingHint || invocation != m_hintInvocation) return;
         if (!hintStillValid(target)) {
             showError(QStringLiteral("Target window moved, closed, or became covered; select it again"));
             return;
         }
-        m_portal.clickGlobal(target.globalPoint, [this] { return m_kwin.cursorPosition(); }, button);
+        dispatchClick(target.globalPoint, button, invocation);
     });
+}
+
+void AppController::dispatchClick(const QPointF &point, PortalClicker::Button button, quint64 invocation) {
+    // Portal completion carries no request ID. Serialize clicks and associate
+    // the reply with the originating hint invocation (zero denotes the grid).
+    if (m_pendingClick) {
+        showError(QStringLiteral("A portal click is already in progress"));
+        return;
+    }
+    m_pendingClick = invocation;
+    m_portal.clickGlobal(point, [this] { return m_kwin.cursorPosition(); }, button);
 }
 
 void AppController::selectGrid() {
@@ -522,6 +577,6 @@ void AppController::selectGrid() {
             showError(QStringLiteral("Display layout changed; select the grid point again"));
             return;
         }
-        m_portal.clickGlobal(point, [this] { return m_kwin.cursorPosition(); });
+        dispatchClick(point, PortalClicker::Button::Left, 0);
     });
 }

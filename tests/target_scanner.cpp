@@ -202,12 +202,26 @@ GHashTable *atspi_accessible_get_attributes(AtspiAccessible *obj, GError **error
 int main(int argc, char **argv) {
     QCoreApplication app(argc, argv);
     for (auto &object : objects) object = G_OBJECT(g_object_new(G_TYPE_OBJECT, nullptr));
+    // A real proxy supplies a local D-Bus address without a provider call.
+    g_object_unref(objects[3]);
+    objects[3] = G_OBJECT(g_object_new(ATSPI_TYPE_ACCESSIBLE, nullptr));
+    auto *button = ATSPI_OBJECT(objects[3]);
+    AtspiApplication provider{};
+    char busName[] = ":1.42";
+    char path[] = "/fixture/button";
+    provider.bus_name = busName;
+    button->app = &provider;
+    button->path = path;
     TargetScanner scanner;
     reset();
     auto result = scanner.scan(snapshot());
     check(result.error.isEmpty() && result.targets.size() == 1,
           "Dormant tree must activate and discard its cached null child");
     check(result.targets[0].globalPoint == QPointF(160, 150), "Window-relative target must preserve placement");
+    check(result.targets[0].objectId == QStringLiteral(":1.42/fixture/button"),
+          "Keep the provider and path of a target without an extra remote lookup");
+    button->app = nullptr;
+    button->path = nullptr;
     check(activations == 1, "Cached attributes must be refreshed to activate the provider");
     check(result.metrics.visitedNodes == 2 && targetNameReads == 0,
           "Read actionable geometry without requesting unused target names");

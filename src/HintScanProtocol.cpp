@@ -118,6 +118,7 @@ QJsonObject encodeTarget(const HintTarget &target) {
     return {
         {QStringLiteral("globalPoint"), QJsonArray{target.globalPoint.x(), target.globalPoint.y()}},
         {QStringLiteral("windowId"), target.windowId},
+        {QStringLiteral("objectId"), target.objectId},
         {QStringLiteral("clientRect"), QJsonArray{target.clientRect.x(), target.clientRect.y(),
             target.clientRect.width(), target.clientRect.height()}}
     };
@@ -126,14 +127,15 @@ QJsonObject encodeTarget(const HintTarget &target) {
 std::optional<HintTarget> decodeTarget(const QJsonValue &value) {
     const auto object = value.toObject();
     const auto window = object.value(QStringLiteral("windowId"));
+    const auto objectId = object.value(QStringLiteral("objectId"));
     qreal point[2];
     qreal client[4];
-    if (!window.isString() ||
+    if (!window.isString() || !objectId.isString() ||
         !decodeCoordinates(object.value(QStringLiteral("globalPoint")), point) ||
         !decodeCoordinates(object.value(QStringLiteral("clientRect")), client))
         return std::nullopt;
     return HintTarget{{point[0], point[1]}, window.toString(), {},
-        {client[0], client[1], client[2], client[3]}};
+        {client[0], client[1], client[2], client[3]}, objectId.toString()};
 }
 }
 

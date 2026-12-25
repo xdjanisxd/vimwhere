@@ -336,6 +336,7 @@ int fakeHelper(const QString &mode, const QString &directory) {
             }
             if (mode == QStringLiteral("exit-scan") && number == 1) return 1;
             auto scan = resultForTarget(number);
+            scan.targets.first().objectId = QStringLiteral(":1.42/fixture/button");
             scan.matchedWindows = pid;
             result = encodeScan(scan);
             break;
@@ -454,6 +455,8 @@ void testHelperExitAndRecovery() {
                 check(result.error.isEmpty() && result.targets.size() == 1 &&
                       result.targets.first().globalPoint == QPointF(2, 2),
                       "Recover the next scan after an unexpected helper exit");
+                check(result.targets.first().objectId == QStringLiteral(":1.42/fixture/button"),
+                      "Preserve target identity across the worker protocol");
                 check(result.matchedWindows > 0 && result.matchedWindows != exitedPid,
                       "Launch a fresh helper after unexpected exit");
                 loop.quit();

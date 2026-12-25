@@ -1,6 +1,7 @@
 #pragma once
 
 #include "KWinBridge.h"
+#include "HintLabels.h"
 #include "TargetScanner.h"
 #include "HintScanRetry.h"
 #include "HintScanWorker.h"
@@ -13,6 +14,7 @@
 #include <QRectF>
 #include <QRect>
 #include <QSystemTrayIcon>
+#include <QTimer>
 #include <QVector>
 #include <optional>
 
@@ -29,10 +31,13 @@ signals:
     void startupReady();
 #endif
 private:
-    enum class Mode { Idle, Hints, RefreshingHints, Grid, Error };
+    friend class ContinuousHintsTest;
+    enum class Mode { Idle, Hints, ClickingHint, RefreshingHints, Grid, Error };
     void setupTray();
     void openHints();
     void prepareHints(bool deferCollection);
+    void refreshHints(bool waitForLayout);
+    void dispatchClick(const QPointF &point, PortalClicker::Button button, quint64 invocation);
     void startHintScan();
     void cancelHintScan();
     bool isHintScanCurrent() const;
@@ -54,6 +59,7 @@ private:
     PortalClicker m_portal;
     QVector<OverlayView *> m_overlays;
     QVector<HintTarget> m_hints;
+    HintLabels m_hintLabels;
     QVector<QRectF> m_gridHistory;
     QRectF m_gridBounds;
     QString m_gridMessage;
@@ -67,6 +73,8 @@ private:
     bool m_preparingHints = false;
     QElapsedTimer m_hintOpenedAt;
     QMetaObject::Connection m_hintFrameConnection;
+    QTimer m_refreshTimer;
+    std::optional<quint64> m_pendingClick;
     quint64 m_hintInvocation = 0;
     int m_hintScanNumber = 0;
     int m_hintProbeNumber = 0;
