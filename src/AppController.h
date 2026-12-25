@@ -29,7 +29,7 @@ signals:
     void startupReady();
 #endif
 private:
-    enum class Mode { Idle, Hints, Grid, Error };
+    enum class Mode { Idle, Hints, RefreshingHints, Grid, Error };
     void setupTray();
     void openHints();
     void prepareHints(bool deferCollection);
