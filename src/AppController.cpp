@@ -85,7 +85,9 @@ AppController::AppController(QObject *parent)
         });
     });
     connect(&m_kwin, &KWinBridge::snapshotChanged, this, [this] {
-        if (m_hintLayout && !isHintScanCurrent()) cancelHintScan();
+        if (!m_hintLayout || isHintScanCurrent()) return;
+        if (m_mode == Mode::RefreshingHints) closeMode();
+        else cancelHintScan();
     });
 }
 
@@ -195,7 +197,11 @@ void AppController::prepareHints(bool deferCollection) {
     m_hintScanNumber = 0;
     m_hintLayout = hintLayout(m_kwin.snapshot());
     m_hintScanWorker.prepare([this, invocation, timer = startedTimer()](const QString &error) {
-        if (!isHintScanCurrent()) { cancelHintScan(); return; }
+        if (!isHintScanCurrent()) {
+            if (m_mode == Mode::RefreshingHints) closeMode();
+            else cancelHintScan();
+            return;
+        }
         qCDebug(hintPerformance).nospace() << "hint=" << invocation << " phase=accessibility elapsed_ms="
             << timer.elapsed() << " ok=" << error.isEmpty();
         if (!error.isEmpty()) {
@@ -415,7 +421,19 @@ void AppController::updateHintFilter() {
 
 void AppController::handleKey(int key, const QString &text) {
     if (key == Qt::Key_Escape) { closeMode(); return; }
-    if (m_mode == Mode::Error) return;
+    if (m_mode == Mode::Error || m_mode == Mode::RefreshingHints) return;
+    if (m_mode == Mode::Hints && key == Qt::Key_Space) {
+        // Keep keyboard ownership for Escape while retiring the old targets.
+        m_hintOpenedAt = startedTimer();
+        cancelHintScan();
+        m_mode = Mode::RefreshingHints;
+        m_hints.clear();
+        m_hintInput.clear();
+        for (OverlayView *view : m_overlays)
+            view->setPresentation(QStringLiteral("İpuçları yenileniyor…"), {}, {});
+        prepareHints(false);
+        return;
+    }
     if (key == Qt::Key_Backspace) {
         if (m_mode == Mode::Hints) {
             if (!m_hintInput.isEmpty()) {

@@ -64,6 +64,7 @@ void OverlayView::setKeyboardOwner(bool owner) {
 }
 
 void OverlayView::keyPressEvent(QKeyEvent *event) {
-    emit keyInput(event->key(), event->text());
+    if (event->key() != Qt::Key_Space || !event->isAutoRepeat())
+        emit keyInput(event->key(), event->text());
     event->accept();
 }
