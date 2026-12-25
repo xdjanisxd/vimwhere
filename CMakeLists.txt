@@ -15,7 +15,7 @@ pkg_check_modules(GOBJECT REQUIRED IMPORTED_TARGET gobject-2.0)
 qt_add_executable(vimwhere
     src/main.cpp
     src/AccessibilityStatus.cpp src/AccessibilityStatus.h
-    src/AppController.cpp src/AppController.h
+    src/AppController.cpp src/AppController.h src/HintLabels.h
     src/HintScanRetry.cpp src/HintScanRetry.h
     src/HintScanWorker.cpp src/HintScanWorker.h
     src/HintScanProtocol.cpp src/HintScanProtocol.h
@@ -41,6 +41,17 @@ if(BUILD_TESTING)
         src/HintScanRetry.cpp src/HintScanWorker.cpp src/HintScanProtocol.cpp)
     target_link_libraries(hint-scan-retry-test PRIVATE Qt6::Core)
     add_test(NAME hint_scan_retry COMMAND hint-scan-retry-test)
+    qt_add_executable(continuous-hints-test tests/continuous_hints.cpp
+        src/AppController.cpp src/AppController.h
+        src/KWinBridge.cpp src/KWinBridge.h
+        src/HintScanRetry.cpp src/HintScanRetry.h
+        src/OverlayView.cpp src/OverlayView.h
+        src/TargetScanner.h src/HintScanWorker.h src/PortalClicker.h)
+    target_link_libraries(continuous-hints-test PRIVATE Qt6::Core Qt6::Gui Qt6::Widgets Qt6::Quick Qt6::Qml Qt6::DBus
+        KF6::GlobalAccel LayerShellQt::Interface)
+    target_compile_definitions(continuous-hints-test PRIVATE VIMWHERE_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
+    add_test(NAME continuous_hints COMMAND continuous-hints-test)
+    set_tests_properties(continuous_hints PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
     qt_add_executable(accessibility-status-test tests/accessibility_status.cpp src/AccessibilityStatus.cpp)
     target_link_libraries(accessibility-status-test PRIVATE Qt6::Core Qt6::DBus PkgConfig::ATSPI)
     add_test(NAME accessibility_status COMMAND accessibility-status-test)

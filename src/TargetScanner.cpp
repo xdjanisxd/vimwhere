@@ -212,7 +212,15 @@ void collectTarget(AtspiAccessible *node, WalkContext &context, ScanRun &run) {
     const QPoint key = point.toPoint();
     if (context.seen.contains(key)) return;
     context.seen.insert(key);
-    run.result.targets.push_back({point, window.id, {}, window.client});
+    // The proxy already knows its D-Bus address. Avoid a remote name or
+    // attribute lookup for each target just to keep its label stable.
+    QString objectId;
+    if (ATSPI_IS_OBJECT(node)) {
+        const auto *object = ATSPI_OBJECT(node);
+        if (object->app && object->app->bus_name && object->path && *object->path)
+            objectId = QString::fromUtf8(object->app->bus_name) + QString::fromUtf8(object->path);
+    }
+    run.result.targets.push_back({point, window.id, {}, window.client, objectId});
 }
 
 void walk(AtspiAccessible *node, WalkContext &context, ScanRun &run, int depth) {

@@ -1,4 +1,5 @@
 #include "../src/NavigationMath.h"
+#include "../src/HintLabels.h"
 
 #include <QCoreApplication>
 #include <QDebug>
@@ -14,6 +15,78 @@ static bool check(bool value, const char *name) {
 int main(int argc, char **argv) {
     QCoreApplication app(argc, argv);
     bool ok = true;
+    {
+        HintLabels labels;
+        QVector<HintTarget> targets;
+        const auto target = [](const QString &window, const QString &object, const QPointF &point) {
+            HintTarget value;
+            value.windowId = window;
+            value.objectId = object;
+            value.globalPoint = point;
+            return value;
+        };
+        targets << target(QStringLiteral("w1"), QStringLiteral("a"), {10, 10})
+                << target(QStringLiteral("w1"), QStringLiteral("b"), {20, 20})
+                << target(QStringLiteral("w2"), QStringLiteral("a"), {30, 30})
+                << target(QStringLiteral("w1"), QStringLiteral("removed"), {40, 40});
+        labels.assign(targets);
+        const QString aLabel = targets[0].label;
+        const QString bLabel = targets[1].label;
+        const QString otherWindowLabel = targets[2].label;
+        std::swap(targets[0], targets[1]); // reorder and move the same object
+        targets[1].globalPoint = {900, 700};
+        targets.removeLast(); // removal
+        targets << target(QStringLiteral("w1"), QStringLiteral("new"), {50, 50}); // insertion
+        labels.assign(targets);
+        ok &= check(targets[0].objectId == QStringLiteral("b") && targets[0].label == bLabel &&
+                        targets[1].objectId == QStringLiteral("a") && targets[1].label == aLabel &&
+                        targets[2].label == otherWindowLabel,
+                    "object labels survive reorder and movement, with insertion and removal");
+
+        QVector<HintTarget> fallback;
+        fallback << target(QStringLiteral("w1"), QString(), {12.2, 18.7})
+                 << target(QStringLiteral("w1"), QString(), {99, 99});
+        labels.assign(fallback);
+        const QString pointLabel = fallback[0].label;
+        std::swap(fallback[0], fallback[1]);
+        fallback[1].clientRect = QRectF(1, 2, 30, 40);
+        fallback[1].globalPoint = {13.4, 20.6};
+        labels.assign(fallback);
+        ok &= check(fallback[1].label == pointLabel,
+                    "empty object id falls back to the rounded window-local point");
+        QVector<HintTarget> collision;
+        collision << target(QStringLiteral("w1"), QStringLiteral("dup"), {12, 12})
+                  << target(QStringLiteral("w1"), QStringLiteral("dup"), {14, 14})
+                  << target(QStringLiteral("w1"), QString(), {12.3, 18.7})
+                  << target(QStringLiteral("w1"), QString(), {12.4, 18.6});
+        labels.assign(collision);
+        QSet<QString> assigned;
+        for (const auto &item : collision) assigned.insert(item.label);
+        ok &= check(assigned.size() == collision.size(), "label assignment avoids identity collisions");
+    }
+    HintLabels boundaryLabels;
+    for (const int count : {169, 170, 169}) {
+        QVector<HintTarget> targets;
+        targets.reserve(count);
+        for (int i = 0; i < count; ++i) {
+            HintTarget item;
+            item.windowId = QStringLiteral("w%1").arg(i);
+            item.objectId = QStringLiteral("o%1").arg(i);
+            targets.push_back(item);
+        }
+        boundaryLabels.assign(targets);
+        QSet<QString> assigned;
+        for (const auto &item : targets) {
+            assigned.insert(item.label);
+            ok &= check(item.label.size() == NavigationMath::hintCodeLength(count),
+                        "fresh labels use the shortest length for the target count");
+            QString reverse = item.label;
+            std::reverse(reverse.begin(), reverse.end());
+            assigned.insert(reverse);
+        }
+        ok &= check(assigned.size() == 2 * count,
+                    "fresh forward and reverse labels are unique");
+    }
     ok &= check(NavigationMath::hintCodeLength(1) == 2, "even one hint has two distinct ends");
     ok &= check(NavigationMath::hintCodeLength(169) == 2, "169 hints use two keys");
     ok &= check(NavigationMath::hintCodeLength(170) == 3, "170 hints use three keys");

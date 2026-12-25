@@ -11,6 +11,7 @@ struct HintTarget {
     QString windowId;
     QString label;
     QRectF clientRect;
+    QString objectId;
 };
 
 class TargetScanner {
