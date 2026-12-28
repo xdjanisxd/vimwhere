@@ -14,6 +14,7 @@ bool active = false;
 bool multiWindow = false;
 bool sameSizeTop = false;
 bool sameTitleTop = false;
+bool nearSizeTop = false;
 bool cachedAttributes = true;
 bool cachedNullChild = true;
 bool attributeFailure = false;
@@ -58,6 +59,7 @@ void reset(bool enabled = false) {
     multiWindow = false;
     sameSizeTop = false;
     sameTitleTop = false;
+    nearSizeTop = false;
     cachedAttributes = true;
     cachedNullChild = !enabled;
     attributeFailure = false;
@@ -158,6 +160,7 @@ AtspiRect *atspi_component_get_extents(AtspiComponent *obj, AtspiCoordType type,
         ++topBoundsReads;
         *rect = i == 4 && !sameSizeTop ? AtspiRect{0, 0, 470, 55} : AtspiRect{0, 0, 400, 300};
     }
+    if (i == 4 && nearSizeTop) rect->height -= 2;
     return rect;
 }
 AtspiStateSet *atspi_accessible_get_state_set(AtspiAccessible *obj) { return ref<AtspiStateSet>(indexOf(obj)); }
@@ -330,6 +333,11 @@ int main(int argc, char **argv) {
     const auto incompleteTitles = scanner.scan(snapshot());
     check(incompleteTitles.targets.isEmpty() && incompleteTitles.matchedWindows == 0,
           "A sibling with no corresponding window keeps a same-size root ambiguous");
+    nearSizeTop = true;
+    check(scanner.scan(snapshot()).targets.size() == 1,
+          "A near-size sibling must not veto a unique exact title and size match");
+    sameTitleTop = true;
+    check(scanner.scan(snapshot()).targets.isEmpty(), "Duplicate titles remain ambiguous with similar sizes");
     reset();
     delayedProvider = true;
     check(scanner.scan(snapshot()).targets.isEmpty(), "A late provider must be allowed to remain incomplete initially");

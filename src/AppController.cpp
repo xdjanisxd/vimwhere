@@ -31,6 +31,17 @@ QElapsedTimer startedTimer() {
 
 QJsonObject hintLayout(QJsonObject snapshot) {
     snapshot.remove(QStringLiteral("cursor"));
+    snapshot.remove(QStringLiteral("activeWindow"));
+    snapshot.remove(QStringLiteral("activeScreen"));
+    // Live captions can change faster than hydration finishes. The worker
+    // still receives the latest titles for matching on every probe and scan.
+    QJsonArray windows;
+    for (const auto &value : snapshot.value(QStringLiteral("windows")).toArray()) {
+        auto window = value.toObject();
+        window.remove(QStringLiteral("title"));
+        windows.append(window);
+    }
+    snapshot.insert(QStringLiteral("windows"), windows);
     return snapshot;
 }
 

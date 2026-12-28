@@ -283,6 +283,7 @@ bool fullyCovered(const Scene &scene, int windowIndex) {
 void visitApplication(AtspiAccessible *app, const Scene &scene, const QVector<int> &pidMatches,
                       Pass pass, ScanRun &run) {
     struct TopLevel {
+        bool exactTitle = false;
         GObjectPtr<AtspiAccessible> accessible;
         int titleMatches = 0;
         int titleCandidate = -1;
@@ -307,6 +308,7 @@ void visitApplication(AtspiAccessible *app, const Scene &scene, const QVector<in
             if (caption == title || caption.startsWith(title + QStringLiteral(" —")) ||
                 title.startsWith(caption + QStringLiteral(" —"))) {
                 ++top.titleMatches;
+                top.exactTitle = caption == title;
                 top.titleCandidate = index;
             }
         }
@@ -335,12 +337,17 @@ void visitApplication(AtspiAccessible *app, const Scene &scene, const QVector<in
             const int candidate = top.titleCandidate;
             if (titleClaims.value(candidate) == 1) {
                 match = candidate;
-                // A same-size sibling is distinguishable only when it has
-                // its own one-to-one title and geometry match.
+                // Chromium can expose a sibling on another virtual desktop.
+                // A near-size sibling should not veto a unique exact title
+                // and size match. Equal-size siblings still need their own match.
+                const auto &window = scene.windows[candidate];
+                const bool exact = top.exactTitle && !window.special && !window.popup &&
+                    topFootprints[t].size() == window.client.size();
                 for (int sibling = 0; sibling < boundedTopCount; ++sibling) {
                     if (sibling != t &&
-                        WindowMatcher::dimensionsMatch(topFootprints[sibling], scene.windows[candidate].client) &&
-                        titleClaims.value(tops[sibling].titleCandidate) != 1) {
+                        WindowMatcher::dimensionsMatch(topFootprints[sibling], window.client) &&
+                        titleClaims.value(tops[sibling].titleCandidate) != 1 &&
+                        (!exact || topFootprints[sibling].size() == window.client.size())) {
                         match = -1;
                         break;
                     }

@@ -116,6 +116,13 @@ public:
             QApplication::sendEvent(overlay, &event);
         };
         controller.openHints();
+        auto ticking = snapshot();
+        auto window = ticking.value("windows").toArray().first().toObject();
+        window.insert("title", "Progress 42%");
+        ticking.insert("windows", QJsonArray{window});
+        controller.m_kwin.Snapshot(QString::fromUtf8(QJsonDocument(ticking).toJson()));
+        check(controller.isHintScanCurrent() && !controller.m_refreshTimer.isActive(),
+              "Changing a caption during hydration must not restart the scan");
         check(waitFor([&] { return controller.m_mode == AppController::Mode::Hints; }),
               "Initial hint scan should publish the target");
 
