@@ -44,6 +44,7 @@ private:
     void openGrid();
     void showError(const QString &error);
     void closeMode();
+    void scheduleWindowFocus(const QString &windowId);
     void handleKey(int key, const QString &text);
     void render(bool measureHintPresentation = false);
     void updateHintFilter();
@@ -74,6 +75,9 @@ private:
     QElapsedTimer m_hintOpenedAt;
     QMetaObject::Connection m_hintFrameConnection;
     QTimer m_refreshTimer;
+    QTimer m_restoreFocusTimer;
+    QString m_hintReturnWindowId;
+    QString m_pendingRestoreWindowId;
     std::optional<quint64> m_pendingClick;
     quint64 m_hintInvocation = 0;
     int m_hintScanNumber = 0;

@@ -1,3 +1,4 @@
+#include "../src/KWinBridge.h"
 #include <QCoreApplication>
 #include <QDebug>
 #include <QFile>
@@ -45,14 +46,20 @@ int main(int argc, char **argv) {
         };
         var workspace = {
             stackingOrder: [window, overlay], screens: [currentOutput, otherOutput], cursorPos: {x: 0, y: 0},
+            activeWindow: window,
             currentActivity: "active",
             currentDesktopForScreen: function(output) {
                 return output === currentOutput ? currentDesktop : otherDesktop;
             }
         };
         var windows;
+        var activeWindow;
         function callDBus(service, path, iface, method, json) {
-            if (method === "Snapshot") windows = JSON.parse(json).windows;
+            if (method === "Snapshot") {
+                const parsed = JSON.parse(json);
+                windows = parsed.windows;
+                activeWindow = parsed.activeWindow;
+            }
         }
         function check(condition, message) {
             if (!condition) throw new Error(message);
@@ -61,7 +68,7 @@ int main(int argc, char **argv) {
         !evaluate(QString::fromUtf8(script.readAll()).replace(QStringLiteral("__VIMWHERE_PID__"), QStringLiteral("43")), script.fileName()))
         return 1;
 
-    return evaluate(QStringLiteral(R"js(
+    if (!evaluate(QStringLiteral(R"js(
         check(windows.length === 1 && windows[0].title === "Original", "Missing initial snapshot or overlay was included");
         overlay.pid = 44;
         overlay.captionChanged.emit();
@@ -94,5 +101,27 @@ int main(int argc, char **argv) {
         window.activities = ["inactive"];
         window.activitiesChanged.emit();
         check(windows.length === 0, "Window on another activity stayed in the snapshot");
-    )js"), QStringLiteral("KWin snapshot assertions")) ? 0 : 1;
+        check(activeWindow === "id", "Active non-Vimwhere window should be reported");
+        workspace.activeWindow = overlay;
+        window.activities = [];
+        window.activitiesChanged.emit();
+        check(activeWindow === "", "Vimwhere's own overlay must not be reported as activeWindow");
+    )js"), QStringLiteral("KWin snapshot assertions")))
+        return 1;
+
+    if (!evaluate(QString::fromUtf8(KWinBridge::activationScript(QStringLiteral("id"))),
+            QStringLiteral("KWin activation script")))
+        return 1;
+    if (!evaluate(QStringLiteral(R"js(
+        check(workspace.activeWindow === window, "Activation script should focus the matching window");
+        workspace.activeWindow = null;
+        window.minimized = true;
+    )js"), QStringLiteral("KWin activation setup")))
+        return 1;
+    if (!evaluate(QString::fromUtf8(KWinBridge::activationScript(QStringLiteral("id"))),
+            QStringLiteral("KWin activation script (minimized)")))
+        return 1;
+    return evaluate(QStringLiteral(R"js(
+        check(workspace.activeWindow === null, "Activation script must not focus a minimized window");
+    )js"), QStringLiteral("KWin activation assertions")) ? 0 : 1;
 }

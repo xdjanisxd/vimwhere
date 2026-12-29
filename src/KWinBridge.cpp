@@ -136,3 +136,38 @@ void KWinBridge::CursorPosition(const QString &json) {
     if (value.size() == 2 && value[0].isDouble() && value[1].isDouble())
         m_cursorPosition = QPointF(value[0].toDouble(), value[1].toDouble());
 }
+
+QByteArray KWinBridge::activationScript(const QString &windowId) {
+    const QByteArray encodedId = QJsonDocument(QJsonArray{windowId}).toJson(QJsonDocument::Compact);
+    return "const targetId = " + encodedId + "[0];\n"
+           "for (const w of workspace.stackingOrder) {\n"
+           "    if (!w || String(w.internalId) !== targetId) continue;\n"
+           "    if (!w.deleted && !w.minimized && !w.hidden) workspace.activeWindow = w;\n"
+           "    break;\n"
+           "}\n";
+}
+
+bool KWinBridge::activateWindow(const QString &windowId) {
+    if (windowId.isEmpty()) return false;
+    emit windowActivationRequested(windowId);
+    if (!m_loaded) return false;
+    auto bus = QDBusConnection::sessionBus();
+    if (!bus.isConnected()) return false;
+    QDBusInterface scripting(QStringLiteral("org.kde.KWin"), QStringLiteral("/Scripting"),
+        QStringLiteral("org.kde.kwin.Scripting"), bus);
+    if (!scripting.isValid()) return false;
+    QTemporaryFile scriptFile(QDir::tempPath() + QStringLiteral("/vimwhere-activate-XXXXXX.js"));
+    const QByteArray scriptText = activationScript(windowId);
+    if (!scriptFile.open() || scriptFile.write(scriptText) != scriptText.size() || !scriptFile.flush())
+        return false;
+    scripting.call(QStringLiteral("unloadScript"), QStringLiteral("vimwhere-activate"));
+    QDBusReply<int> loaded = scripting.call(QStringLiteral("loadScript"), scriptFile.fileName(),
+        QStringLiteral("vimwhere-activate"));
+    if (!loaded.isValid() || loaded.value() < 0) return false;
+    QDBusInterface script(QStringLiteral("org.kde.KWin"),
+        QStringLiteral("/Scripting/Script%1").arg(loaded.value()),
+        QStringLiteral("org.kde.kwin.Script"), bus);
+    QDBusMessage started = script.call(QStringLiteral("run"));
+    scripting.call(QStringLiteral("unloadScript"), QStringLiteral("vimwhere-activate"));
+    return started.type() != QDBusMessage::ErrorMessage;
+}

@@ -37,9 +37,11 @@ function sendSnapshot() {
     const screens = [];
     for (const output of workspace.screens)
         screens.push({name: String(output.name), geometry: rect(output.geometry), scale: Number(output.devicePixelRatio)});
+    const active = workspace.activeWindow && Number(workspace.activeWindow.pid) !== __VIMWHERE_PID__
+        ? String(workspace.activeWindow.internalId) : "";
     callDBus("__VIMWHERE_BUS_NAME__", "/Vimwhere", "org.kde.Vimwhere", "Snapshot",
              JSON.stringify({windows: windows, screens: screens,
-                 activeWindow: workspace.activeWindow ? String(workspace.activeWindow.internalId) : "",
+                 activeWindow: active,
                  activeScreen: workspace.activeScreen ? String(workspace.activeScreen.name) : "",
                  cursor: point(workspace.cursorPos)}));
 }

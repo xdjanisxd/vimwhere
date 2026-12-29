@@ -18,6 +18,8 @@ namespace {
 QVector<QPointF> clicks;
 int scans = 0;
 QVector<PortalClicker::Button> buttons;
+QStringList activations;
+QString nextTargetWindowId = QStringLiteral("target-window");
 
 void check(bool condition, const char *message) {
     if (!condition) {
@@ -39,7 +41,7 @@ bool waitFor(Predicate predicate, int timeoutMs = 1800) {
     return predicate();
 }
 
-QJsonObject snapshot() {
+QJsonObject snapshot(const QString &activeWindow = QString()) {
     QJsonObject window;
     window.insert(QStringLiteral("id"), QStringLiteral("target-window"));
     window.insert(QStringLiteral("client"), QJsonArray{100, 100, 400, 300});
@@ -47,9 +49,17 @@ QJsonObject snapshot() {
     window.insert(QStringLiteral("desktop"), false);
     window.insert(QStringLiteral("opacity"), 1.0);
 
+    QJsonObject secondWindow;
+    secondWindow.insert(QStringLiteral("id"), QStringLiteral("second-window"));
+    secondWindow.insert(QStringLiteral("client"), QJsonArray{550, 100, 400, 300});
+    secondWindow.insert(QStringLiteral("frame"), QJsonArray{540, 90, 420, 330});
+    secondWindow.insert(QStringLiteral("desktop"), false);
+    secondWindow.insert(QStringLiteral("opacity"), 1.0);
+
     QJsonObject result;
-    result.insert(QStringLiteral("windows"), QJsonArray{window});
+    result.insert(QStringLiteral("windows"), QJsonArray{window, secondWindow});
     result.insert(QStringLiteral("screens"), QJsonArray{});
+    result.insert(QStringLiteral("activeWindow"), activeWindow);
     result.insert(QStringLiteral("activeScreen"), QGuiApplication::primaryScreen()->name());
     result.insert(QStringLiteral("cursor"), QJsonArray{10, 10});
     return result;
@@ -84,10 +94,12 @@ void HintScanWorker::probe(QJsonObject, std::function<void(TargetScanner::ProbeR
 void HintScanWorker::scan(QJsonObject, std::function<void(TargetScanner::Result)> done) {
     TargetScanner::Result result;
     HintTarget target;
-    target.windowId = QStringLiteral("target-window");
-    target.clientRect = QRectF(100, 100, 400, 300);
+    target.windowId = nextTargetWindowId;
+    target.clientRect = nextTargetWindowId == QStringLiteral("second-window")
+        ? QRectF(550, 100, 400, 300) : QRectF(100, 100, 400, 300);
     target.objectId = QStringLiteral("button");
-    target.globalPoint = QPointF(150 + ++scans, 150);
+    target.globalPoint = nextTargetWindowId == QStringLiteral("second-window")
+        ? QPointF(600 + ++scans, 150) : QPointF(150 + ++scans, 150);
     if (scans > 1) {
         HintTarget inserted = target;
         inserted.objectId = QStringLiteral("new-button");
@@ -103,7 +115,10 @@ class ContinuousHintsTest {
 public:
     static void run() {
         AppController controller;
-        controller.m_kwin.Snapshot(QString::fromUtf8(QJsonDocument(snapshot()).toJson(QJsonDocument::Compact)));
+        QObject::connect(&controller.m_kwin, &KWinBridge::windowActivationRequested,
+            [](const QString &windowId) { activations.push_back(windowId); });
+        controller.m_kwin.Snapshot(QString::fromUtf8(
+            QJsonDocument(snapshot(QStringLiteral("previous-window"))).toJson(QJsonDocument::Compact)));
 
         const bool wayland = QGuiApplication::platformName() == QStringLiteral("wayland");
         controller.ensureOverlays();
@@ -115,11 +130,23 @@ public:
             QKeyEvent event(QEvent::KeyPress, key, Qt::NoModifier, text);
             QApplication::sendEvent(overlay, &event);
         };
+        // Opening and closing hint mode without clicking restores the previously active window.
+        controller.openHints();
+        check(waitFor([&] { return controller.m_mode == AppController::Mode::Hints; }),
+              "Initial hint scan should publish the target for focus check");
+        press(Qt::Key_Escape, {});
+        check(waitFor([] { return activations.size() == 1; }) &&
+                  activations.last() == QStringLiteral("previous-window"),
+              "Exiting hint mode without clicking should refocus the previously active window");
+        scans = 0;
+
         controller.openHints();
         auto ticking = snapshot();
-        auto window = ticking.value("windows").toArray().first().toObject();
+        auto windows = ticking.value("windows").toArray();
+        auto window = windows.first().toObject();
         window.insert("title", "Progress 42%");
-        ticking.insert("windows", QJsonArray{window});
+        windows[0] = window;
+        ticking.insert("windows", windows);
         controller.m_kwin.Snapshot(QString::fromUtf8(QJsonDocument(ticking).toJson()));
         check(controller.isHintScanCurrent() && !controller.m_refreshTimer.isActive(),
               "Changing a caption during hydration must not restart the scan");
@@ -176,7 +203,9 @@ public:
                   controller.m_hintInput.isEmpty() && scans == 4 && clicks.size() == 2,
               "Refresh survives a focus change and does not select a stale partial hint");
 
-        // Escape during the 90 ms dispatch delay invalidates the queued click.
+        // Escape during the 90 ms dispatch delay invalidates the queued click
+        // and still restores the last clicked window.
+        nextTargetWindowId = QStringLiteral("second-window");
         press(Qt::Key_A, QStringLiteral("A"));
         press(Qt::Key_N, QStringLiteral("N"));
         press(Qt::Key_Escape, {});
@@ -184,7 +213,11 @@ public:
         QCoreApplication::processEvents();
         check(clicks.size() == 2 && controller.m_mode == AppController::Mode::Idle,
               "Escape before dispatch should cancel the click and remain closed");
+        check(activations.size() == 2 && activations.last() == QStringLiteral("target-window"),
+              "Exiting after clicks should refocus the last clicked window");
 
+        controller.m_kwin.Snapshot(QString::fromUtf8(
+            QJsonDocument(snapshot(QStringLiteral("previous-window"))).toJson(QJsonDocument::Compact)));
         controller.openHints();
         check(waitFor([&] { return controller.m_mode == AppController::Mode::Hints; }),
               "Hints should open again after cancellation");
@@ -197,10 +230,37 @@ public:
         QCoreApplication::processEvents();
         check(controller.m_mode == AppController::Mode::Idle,
               "Escape after dispatch should suppress automatic reopening");
+        check(activations.size() == 3 && activations.last() == QStringLiteral("second-window"),
+              "Escape after dispatching a click should refocus that clicked window");
+
+        // Re-opening hints before the restore timer fires cancels the pending activation
+        // and preserves the window to refocus on the next Escape.
+        controller.m_kwin.Snapshot(QString::fromUtf8(
+            QJsonDocument(snapshot(QStringLiteral("previous-window"))).toJson(QJsonDocument::Compact)));
+        controller.openHints();
+        check(waitFor([&] { return controller.m_mode == AppController::Mode::Hints; }),
+              "Hints should open before rapid reopen check");
+        press(Qt::Key_Escape, {});
+        controller.m_kwin.Snapshot(QString::fromUtf8(
+            QJsonDocument(snapshot(QString())).toJson(QJsonDocument::Compact)));
+        controller.openHints();
+        check(waitFor([&] { return controller.m_mode == AppController::Mode::Hints; }),
+              "Hints should reopen before the restore timer fires");
+        check(activations.size() == 3, "Reopening hints must cancel pending focus restoration");
+        press(Qt::Key_Escape, {});
+        check(waitFor([] { return activations.size() == 4; }) &&
+                  activations.last() == QStringLiteral("previous-window"),
+              "Preserved return window should be refocused after rapid reopen and exit");
 
         // Grid clicks share the portal but never enter the continuous hint loop.
         controller.openGrid();
         check(controller.m_mode == AppController::Mode::Grid, "Grid should open");
+        press(Qt::Key_Escape, {});
+        QThread::msleep(80);
+        QCoreApplication::processEvents();
+        check(activations.size() == 4, "Exiting grid with Escape must not activate a hint window");
+        controller.openGrid();
+        check(controller.m_mode == AppController::Mode::Grid, "Grid should open again");
         press(Qt::Key_1, QStringLiteral("1"));
         press(Qt::Key_Return, {});
         check(waitFor([] { return clicks.size() == 4; }), "Grid selection should dispatch");
@@ -209,6 +269,7 @@ public:
         QCoreApplication::processEvents();
         check(controller.m_mode == AppController::Mode::Idle,
               "Successful grid click must not auto-open hints");
+        check(activations.size() == 4, "Grid clicks must not trigger hint window activation");
     }
 };
 

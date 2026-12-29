@@ -82,6 +82,13 @@ AppController::AppController(QObject *parent)
         render();
         prepareHints(false);
     });
+    m_restoreFocusTimer.setSingleShot(true);
+    m_restoreFocusTimer.setInterval(50);
+    connect(&m_restoreFocusTimer, &QTimer::timeout, this, [this] {
+        if (m_mode != Mode::Idle) return;
+        const QString windowId = std::exchange(m_pendingRestoreWindowId, QString());
+        if (!windowId.isEmpty()) m_kwin.activateWindow(windowId);
+    });
     connect(&m_portal, &PortalClicker::clickFinished, this,
         [this](bool success, const QString &error) {
             const auto pending = std::exchange(m_pendingClick, std::nullopt);
@@ -203,8 +210,14 @@ void AppController::ensureOverlays() {
 
 void AppController::openHints() {
     m_hintOpenedAt = startedTimer();
+    QString returnWindowId = m_kwin.snapshot().value(QStringLiteral("activeWindow")).toString();
+    if (returnWindowId.isEmpty())
+        returnWindowId = m_mode == Mode::Idle ? m_pendingRestoreWindowId : m_hintReturnWindowId;
     if (m_preparingHints && m_portal.isReady() && isHintScanCurrent() &&
         (!m_hintScanRetry.isActive() || m_hintScanRetry.resumeCollection())) {
+        m_restoreFocusTimer.stop();
+        m_pendingRestoreWindowId.clear();
+        m_hintReturnWindowId = returnWindowId;
         m_preparingHints = false;
         m_mode = Mode::RefreshingHints;
         render();
@@ -221,6 +234,7 @@ void AppController::openHints() {
         showError(QStringLiteral("KWin geometry bridge is not ready: %1").arg(m_kwin.errorString()));
         return;
     }
+    m_hintReturnWindowId = returnWindowId;
     m_mode = Mode::RefreshingHints;
     render();
     prepareHints(false);
@@ -343,6 +357,9 @@ void AppController::showError(const QString &error) {
 
 void AppController::closeMode() {
     m_prepareAfterConsent = false;
+    m_restoreFocusTimer.stop();
+    m_pendingRestoreWindowId.clear();
+    m_hintReturnWindowId.clear();
     cancelHintScan();
     for (OverlayView *view : m_overlays) {
         view->setKeyboardOwner(false);
@@ -355,6 +372,12 @@ void AppController::closeMode() {
     m_gridScreenSelect = false;
     m_hintInput.clear();
     m_error.clear();
+}
+
+void AppController::scheduleWindowFocus(const QString &windowId) {
+    if (windowId.isEmpty()) return;
+    m_pendingRestoreWindowId = windowId;
+    m_restoreFocusTimer.start();
 }
 
 QVector<QRect> AppController::screenLayout() const {
@@ -477,7 +500,12 @@ void AppController::updateHintFilter() {
 }
 
 void AppController::handleKey(int key, const QString &text) {
-    if (key == Qt::Key_Escape) { closeMode(); return; }
+    if (key == Qt::Key_Escape) {
+        const QString restoreWindowId = m_mode == Mode::Grid ? QString() : m_hintReturnWindowId;
+        closeMode();
+        scheduleWindowFocus(restoreWindowId);
+        return;
+    }
     if (m_mode == Mode::Error || m_mode == Mode::RefreshingHints || m_mode == Mode::ClickingHint) return;
     if (m_mode == Mode::Hints && key == Qt::Key_Space) {
         refreshHints(false);
@@ -556,6 +584,8 @@ void AppController::selectHint(int index, PortalClicker::Button button) {
             showError(QStringLiteral("Target window moved, closed, or became covered; select it again"));
             return;
         }
+        if (!m_pendingClick && !target.windowId.isEmpty())
+            m_hintReturnWindowId = target.windowId;
         dispatchClick(target.globalPoint, button, invocation);
     });
 }
