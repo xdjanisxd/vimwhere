@@ -20,12 +20,15 @@ public:
     QString errorString() const { return m_error; }
     QJsonObject snapshot() const { return m_snapshot; }
     std::optional<QPointF> cursorPosition() const { return m_cursorPosition; }
+    bool activateWindow(const QString &windowId);
+    static QByteArray activationScript(const QString &windowId);
 public slots:
     Q_SCRIPTABLE void Snapshot(const QString &json);
     Q_SCRIPTABLE void CursorPosition(const QString &json);
 signals:
     void snapshotChanged();
     void readyChanged(bool ready);
+    void windowActivationRequested(const QString &windowId);
 private:
     QJsonObject m_snapshot;
     std::optional<QPointF> m_cursorPosition;
