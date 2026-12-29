@@ -143,9 +143,9 @@ bool AppController::start() {
         QStringLiteral("Ctrl+Alt+F")).toString());
     const QKeySequence gridKey(settings.value(QStringLiteral("shortcuts/grid"),
         QStringLiteral("Ctrl+Alt+G")).toString());
-    m_hintAction = new QAction(QStringLiteral("İpuçlarını göster"), this);
+    m_hintAction = new QAction(QStringLiteral("Show Hints"), this);
     m_hintAction->setObjectName(QStringLiteral("show-hints"));
-    m_gridAction = new QAction(QStringLiteral("Grid’i aç"), this);
+    m_gridAction = new QAction(QStringLiteral("Open Grid"), this);
     m_gridAction->setObjectName(QStringLiteral("show-grid"));
     const bool hintsRegistered = KGlobalAccel::setGlobalShortcut(m_hintAction, {hintKey});
     const bool gridRegistered = KGlobalAccel::setGlobalShortcut(m_gridAction, {gridKey});
@@ -173,7 +173,7 @@ void AppController::setupTray() {
     m_trayMenu.addAction(m_hintAction);
     m_trayMenu.addAction(m_gridAction);
     m_trayMenu.addSeparator();
-    m_trayMenu.addAction(QStringLiteral("Çıkış"), qApp, &QCoreApplication::quit);
+    m_trayMenu.addAction(QStringLiteral("Quit"), qApp, &QCoreApplication::quit);
     m_trayIcon.setIcon(QIcon::fromTheme(QStringLiteral("preferences-desktop-accessibility"),
         QApplication::style()->standardIcon(QStyle::SP_ComputerIcon)));
     m_trayIcon.setToolTip(QStringLiteral("Vimwhere"));
@@ -234,7 +234,7 @@ void AppController::refreshHints(bool waitForLayout) {
     m_hints.clear();
     m_hintInput.clear();
     for (OverlayView *view : m_overlays)
-        view->setPresentation(QStringLiteral("İpuçları yenileniyor…"), {}, {});
+        view->setPresentation(QStringLiteral("Refreshing hints…"), {}, {});
     // A click can activate a window or open a menu after the button release.
     if (waitForLayout) m_refreshTimer.start();
     else prepareHints(false);
@@ -395,7 +395,7 @@ void AppController::render(bool measureHintPresentation) {
     QString prompt;
     if (m_mode == Mode::Error) prompt = QStringLiteral("Vimwhere: %1").arg(m_error);
     else if (m_mode == Mode::Grid) prompt = m_gridMessage;
-    else if (m_mode == Mode::RefreshingHints) prompt = QStringLiteral("İpuçları aranıyor…");
+    else if (m_mode == Mode::RefreshingHints) prompt = QStringLiteral("Searching for hints…");
     int focusIndex = 0;
     const QString active = m_kwin.snapshot().value(QStringLiteral("activeScreen")).toString();
     for (int i = 0; i < m_overlays.size(); ++i)
